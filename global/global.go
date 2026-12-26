@@ -23,6 +23,7 @@ var (
 	ConfigPath string = ""
 	Config     config.Config
 	Viper      *viper.Viper
+	ClientIP   = &utils.ClientIPResolver{}
 	Redis      *redis.Client
 	Cache      cache.Handler
 	Validator  struct {

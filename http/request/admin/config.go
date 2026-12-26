@@ -30,3 +30,11 @@ type WebclientLegacyConfigForm struct {
 type RootRedirectConfigForm struct {
 	RootRedirect string `json:"root_redirect"`
 }
+
+// SecurityConfigForm sets which reverse proxy may report visitor addresses and
+// after how many failed logins an address is banned.
+type SecurityConfigForm struct {
+	TrustProxy     string `json:"trust_proxy"`
+	ClientIpHeader string `json:"client_ip_header"`
+	BanThreshold   int    `json:"ban_threshold"`
+}

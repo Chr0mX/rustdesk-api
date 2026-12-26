@@ -81,6 +81,17 @@ func (ll *LoginLimiter) RegisterProvider(p CaptchaProvider) {
 	ll.provider = p
 }
 
+// SetBanThreshold changes the ban threshold at runtime (0 disables banning and
+// lifts existing bans).
+func (ll *LoginLimiter) SetBanThreshold(threshold int) {
+	ll.mu.Lock()
+	defer ll.mu.Unlock()
+	ll.policy.BanThreshold = threshold
+	if threshold == 0 {
+		ll.bannedIPs = make(map[string]BanRecord)
+	}
+}
+
 // isDisabled 检查是否禁用登录限制
 func (ll *LoginLimiter) isDisabled() bool {
 	return ll.policy.CaptchaThreshold < 0 && ll.policy.BanThreshold == 0
@@ -88,12 +99,12 @@ func (ll *LoginLimiter) isDisabled() bool {
 
 // 记录登录失败尝试
 func (ll *LoginLimiter) RecordFailedAttempt(ip string) {
-	if ll.isDisabled() {
-		return
-	}
 	ll.mu.Lock()
 	defer ll.mu.Unlock()
 
+	if ll.isDisabled() {
+		return
+	}
 	if banned, _ := ll.isBanned(ip); banned {
 		return
 	}
@@ -191,12 +202,12 @@ func (ll *LoginLimiter) RemoveAttempts(ip string) {
 
 // CheckSecurityStatus 检查安全状态
 func (ll *LoginLimiter) CheckSecurityStatus(ip string) (banned bool, captchaRequired bool) {
-	if ll.isDisabled() {
-		return
-	}
 	ll.mu.Lock()
 	defer ll.mu.Unlock()
 
+	if ll.isDisabled() {
+		return
+	}
 	// 检查封禁状态
 	if banned, _ = ll.isBanned(ip); banned {
 		return

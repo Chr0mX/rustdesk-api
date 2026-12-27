@@ -205,6 +205,9 @@ func alertForm(c *gin.Context) (service.AlertSettings, error) {
 	if st.Email.Enabled && (st.Email.Host == "" || st.Email.From == "" || st.Email.To == "" || st.Email.Port < 1 || st.Email.Port > 65535) {
 		return st, errors.New("email needs a server, port, sender and recipient")
 	}
+	if st.ConnectionRepeat < 0 || st.ConnectionRepeat > service.MaxRepeatMinutes {
+		return st, errors.New("the repeat time must be between 0 and 1440 minutes")
+	}
 	before := map[string]service.Webhook{}
 	for _, w := range old.Webhooks {
 		before[w.Id] = w

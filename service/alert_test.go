@@ -202,21 +202,32 @@ func TestRefusedFormattingIsResentPlain(t *testing.T) {
 	}
 }
 
-func TestEachNewSessionAlerts(t *testing.T) {
+func TestRepeatTimeIsASetting(t *testing.T) {
 	got := alertFixture(t)
-	conn := func(row uint, session string) *model.AuditConn {
-		return &model.AuditConn{IdModel: model.IdModel{Id: row}, PeerId: "555", FromPeer: "999", Ip: "203.0.113.9", SessionId: session}
+	setMinutes := func(m int) {
+		st := AllService.AlertService.Settings()
+		st.ConnectionRepeat = m
+		AllService.SettingService.Save(AlertSettingName, st)
 	}
-	AllService.AlertService.ConnectionStarted(conn(1, "111"), "u1", 3, 0)
+	connect := func() {
+		AllService.AlertService.ConnectionStarted(&model.AuditConn{PeerId: "555", FromPeer: "999", Ip: "203.0.113.9"}, "u1", 3, 0)
+	}
+	connect() // unset means every time
 	next(t, got)
-	AllService.AlertService.ConnectionStarted(conn(2, "111"), "u1", 3, 0) // the app reconnecting
+	connect()
+	next(t, got)
+	setMinutes(10)
+	connect()
 	quiet(t, got)
-	AllService.AlertService.ConnectionStarted(conn(3, "222"), "u1", 3, 0) // connecting afresh
+	setMinutes(0) // a shorter time applies to what was already sent
+	connect()
 	next(t, got)
-	AllService.AlertService.ConnectionStarted(conn(4, "0"), "u1", 3, 0)
+
+	// Other kinds keep their own ten minutes.
+	AllService.AlertService.NewDevice(&model.Peer{Id: "7"}, "192.0.2.10")
 	next(t, got)
-	AllService.AlertService.ConnectionStarted(conn(5, "0"), "u1", 3, 0)
-	next(t, got)
+	AllService.AlertService.NewDevice(&model.Peer{Id: "7"}, "192.0.2.10")
+	quiet(t, got)
 }
 
 func TestReusedConnectionNumberMeansTheNewestEntry(t *testing.T) {

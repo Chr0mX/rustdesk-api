@@ -48,7 +48,13 @@ type AlertSettings struct {
 	Events   []string      `json:"events"`
 	Email    EmailSettings `json:"email"`
 	Webhooks []Webhook     `json:"webhooks"`
+	// For this long another connection like one just reported stays quiet.
+	// 0 alerts every time.
+	ConnectionRepeat int `json:"connection_repeat_minutes"`
 }
+
+// MaxRepeatMinutes is the longest a connection can be held as a repeat.
+const MaxRepeatMinutes = 24 * 60
 
 const AlertSettingName = "alerts"
 
@@ -119,14 +125,20 @@ func (s *AlertService) Settings() AlertSettings {
 }
 
 // Emit sends an alert in the background if the event is subscribed. build is
-// only called then. Repeats of the same key are held back, and so is a flood.
+// only called then. Repeats of the same key are held back for a while (for
+// connections, as long as the settings say), and so is a flood.
 func (s *AlertService) Emit(kind, key string, build func(*Alert)) {
+	st := s.Settings()
 	subscribed := false
-	for _, e := range s.Settings().Events {
+	for _, e := range st.Events {
 		subscribed = subscribed || e == kind
 	}
 	if !subscribed {
 		return
+	}
+	repeatAfter := alertRepeatAfter
+	if kind == EventConnection {
+		repeatAfter = time.Duration(st.ConnectionRepeat) * time.Minute
 	}
 	now := time.Now()
 	a := Alert{Kind: kind, Level: LevelInfo, At: now}
@@ -142,12 +154,13 @@ func (s *AlertService) Emit(kind, key string, build func(*Alert)) {
 		s.sent = map[string][]time.Time{}
 		go s.run(s.queue)
 	}
+	// seen holds when each was last sent, so a changed setting applies at once.
 	for k, at := range s.seen {
-		if now.Sub(at) > alertRepeatAfter {
+		if now.Sub(at) > MaxRepeatMinutes*time.Minute {
 			delete(s.seen, k)
 		}
 	}
-	if _, repeat := s.seen[kind+"|"+key]; repeat {
+	if at, ok := s.seen[kind+"|"+key]; ok && now.Sub(at) < repeatAfter {
 		return
 	}
 	s.sent[kind] = since(s.sent[kind], now)

@@ -268,7 +268,6 @@ func ConfigBind(rg *gin.RouterGroup) {
 
 	aR.Use(middleware.AdminPrivilege())
 	aR.POST("/webclient", rs.UpdateWebclientConfig)
-	aR.POST("/webclient-legacy", rs.UpdateWebclientLegacyConfig)
 	aR.POST("/root-redirect", rs.UpdateRootRedirectConfig)
 	aR.GET("/security", rs.SecurityConfig)
 	aR.POST("/security", rs.UpdateSecurityConfig)

@@ -27,6 +27,10 @@ type Service struct {
 	*AdminActionLogService
 	*KeypairService
 	*TfaService
+	*SettingService
+	*AlertService
+	*DeviceService
+	*ApiTokenService
 }
 
 type Dependencies struct {
@@ -54,6 +58,8 @@ func New(c *config.Config, g *gorm.DB, l *log.Logger, j *jwt.Jwt, lo lock.Locker
 	AllService = new(Service)
 	// Holds state, so it cannot stay a nil pointer like the others.
 	AllService.TfaService = &TfaService{}
+	AllService.AlertService = &AlertService{}
+	AllService.DeviceService = &DeviceService{}
 	return AllService
 }
 

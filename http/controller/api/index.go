@@ -59,7 +59,20 @@ func (i *Index) Heartbeat(c *gin.Context) {
 		upp := &model.Peer{RowId: peer.RowId, LastOnlineTime: time.Now().Unix(), LastOnlineIp: c.ClientIP()}
 		service.AllService.PeerService.Update(upp)
 	}
-	c.JSON(http.StatusOK, gin.H{})
+
+	// Instructions go only to a sender that knows the device's uuid.
+	trusted := peer.Uuid != "" && peer.Uuid == info.Uuid
+	reply := gin.H{}
+	if closing := service.AllService.DeviceService.Seen(peer.Id, info.Conns, trusted); len(closing) > 0 {
+		reply["disconnect"] = closing
+	}
+	if trusted {
+		if p := service.AllService.DeviceService.Policy(); p.ModifiedAt != 0 && p.ModifiedAt != info.ModifiedAt {
+			reply["modified_at"] = p.ModifiedAt
+			reply["strategy"] = gin.H{"config_options": p.Options}
+		}
+	}
+	c.JSON(http.StatusOK, reply)
 }
 
 // Version 版本

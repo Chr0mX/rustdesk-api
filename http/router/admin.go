@@ -36,6 +36,7 @@ func Init(g *gin.Engine) {
 	OauthBind(adg)
 	LoginLogBind(adg)
 	AuditBind(adg)
+	InsightBind(adg)
 	AddressBookCollectionBind(adg)
 	AddressBookCollectionRuleBind(adg)
 	UserTokenBind(adg)
@@ -273,6 +274,15 @@ func ConfigBind(rg *gin.RouterGroup) {
 	aR.GET("/security", rs.SecurityConfig)
 	aR.POST("/security", rs.UpdateSecurityConfig)
 
+	in := &admin.Insight{}
+	aR.GET("/policy", in.Policy)
+	aR.POST("/policy", in.SavePolicy)
+	aR.GET("/alerts", in.Alerts)
+	aR.POST("/alerts", in.SaveAlerts)
+	aR.POST("/alerts/test", in.TestAlerts)
+	aR.GET("/retention", in.Retention)
+	aR.POST("/retention", in.SaveRetention)
+
 }
 
 /*
@@ -362,4 +372,16 @@ func ShareRecordBind(rg *gin.RouterGroup) {
 		aR.POST("/batchDelete", cont.BatchDelete)
 	}
 
+}
+
+func InsightBind(rg *gin.RouterGroup) {
+	cont := &admin.Insight{}
+	only := rg.Group("").Use(middleware.AdminPrivilege())
+	only.GET("/overview", cont.Overview)
+	only.GET("/audit_alarm/list", cont.Alarms)
+	only.POST("/audit_alarm/batchDelete", cont.DeleteAlarms)
+	only.POST("/audit_conn/disconnect", cont.Disconnect)
+	only.GET("/api_token/list", cont.Tokens)
+	only.POST("/api_token/create", cont.CreateToken)
+	only.POST("/api_token/delete", cont.DeleteToken)
 }

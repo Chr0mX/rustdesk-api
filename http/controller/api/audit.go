@@ -7,6 +7,7 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/http/response"
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/service"
+	"strconv"
 	"time"
 )
 
@@ -53,6 +54,10 @@ func (a *Audit) AuditConn(c *gin.Context) {
 				Type:      ac.Type,
 			}
 			service.AllService.AuditService.UpdateAuditConn(up)
+			if ac.FromPeer != "" {
+				service.AllService.AlertService.Emit(service.EventConnection, ex.PeerId+"|"+ac.FromPeer,
+					"Someone connected to a device", ac.FromName+" ("+ac.FromPeer+") connected to device "+ex.PeerId)
+			}
 		}
 	}
 	response.Success(c, "")
@@ -80,5 +85,38 @@ func (a *Audit) AuditFile(c *gin.Context) {
 	//fmt.Println(ttt)
 	af := aff.ToAuditFile()
 	service.AllService.AuditService.CreateAuditFile(af)
+	response.Success(c, "")
+}
+
+// alarmTypes names the client's AlarmAuditType values.
+var alarmTypes = map[int]string{
+	0: "ip_blocked", 1: "thirty_attempts", 2: "six_attempts", 6: "ipv6_attempts",
+	7: "terminal_backoff", 8: "terminal_concurrency", 9: "session_scope", 10: "id_blocked",
+}
+
+// AuditAlarm records a connection a device refused.
+// @Tags 审计
+// @Summary 审计告警
+// @Accept  json
+// @Produce  json
+// @Success 200 {string} string ""
+// @Router /audit/alarm [post]
+func (a *Audit) AuditAlarm(c *gin.Context) {
+	f := &struct {
+		Id   string `json:"id"`
+		Typ  int    `json:"typ"`
+		Info string `json:"info"`
+	}{}
+	if err := c.ShouldBindJSON(f); err != nil || f.Id == "" || len(f.Id) > 64 {
+		response.Success(c, "")
+		return
+	}
+	typ, ok := alarmTypes[f.Typ]
+	if !ok {
+		typ = strconv.Itoa(f.Typ)
+	}
+	service.AllService.AlertService.Record(
+		&model.Alarm{Source: model.AlarmFromDevice, Typ: typ, PeerId: f.Id, Ip: c.ClientIP(), Info: f.Info},
+		service.EventDeviceAlarm, "A device reported a blocked connection", "Device "+f.Id+": "+typ+" "+f.Info)
 	response.Success(c, "")
 }

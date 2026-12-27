@@ -42,6 +42,9 @@ func (a *Audit) ConnList(c *gin.Context) {
 		}
 		tx.Order("id desc")
 	})
+	for _, a := range res.AuditConns {
+		a.Live = a.CloseTime == 0 && service.AllService.DeviceService.IsLive(a.PeerId, a.ConnId)
+	}
 	response.Success(c, res)
 }
 

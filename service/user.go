@@ -113,6 +113,8 @@ func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserTok
 	DB.Create(ut)
 	llog.UserTokenId = ut.Id
 	DB.Create(llog)
+	AllService.AlertService.Emit(EventSignIn, u.Username+"|"+llog.Ip+"|"+llog.Client,
+		"New sign-in to the console", "User "+u.Username+" from "+llog.Ip+" ("+llog.Client+" "+llog.Platform+")")
 	if llog.Uuid != "" {
 		AllService.PeerService.UuidBindUserId(llog.DeviceId, llog.Uuid, u.Id)
 	}

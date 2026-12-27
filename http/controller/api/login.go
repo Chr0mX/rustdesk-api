@@ -54,6 +54,7 @@ func (l *Login) Login(c *gin.Context) {
 		u, err := service.AllService.TfaService.Complete(f.Secret, code)
 		if err != nil {
 			loginLimiter.RecordFailedAttempt(clientIp)
+			reportFailedLogin(clientIp, "two-factor code")
 			global.Logger.Warn(fmt.Sprintf("Login Fail: %s %s %s", err.Error(), c.RemoteIP(), clientIp))
 			response.Error(c, response.TranslateMsg(c, err.Error()))
 			return
@@ -78,6 +79,7 @@ func (l *Login) Login(c *gin.Context) {
 
 	if u.Id == 0 {
 		loginLimiter.RecordFailedAttempt(clientIp)
+		reportFailedLogin(clientIp, f.Username)
 		global.Logger.Warn(fmt.Sprintf("Login Fail: %s %s %s", "UsernameOrPasswordError", c.RemoteIP(), c.ClientIP()))
 		response.Error(c, response.TranslateMsg(c, "UsernameOrPasswordError"))
 		return
@@ -180,4 +182,11 @@ func (l *Login) Logout(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, nil)
 
+}
+
+// reportFailedLogin notes a refused sign-in, and whether it just got the
+// address banned.
+func reportFailedLogin(ip, username string) {
+	banned, _ := global.LoginLimiter.CheckSecurityStatus(ip)
+	service.AllService.AlertService.LoginFailed(ip, username, banned)
 }

@@ -257,6 +257,8 @@ func (ct *User) ChangeCurPwd(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
+	service.AllService.AlertService.Emit(service.EventSecurity, "password|"+u.Username,
+		"Password changed", "User "+u.Username+" from "+c.ClientIP())
 	response.Success(c, nil)
 }
 

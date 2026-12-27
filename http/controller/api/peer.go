@@ -40,6 +40,8 @@ func (p *Peer) SysInfo(c *gin.Context) {
 			response.Error(c, response.TranslateMsg(c, "OperationFailed")+err.Error())
 			return
 		}
+		service.AllService.AlertService.Emit(service.EventNewDevice, pe.Id,
+			"A new device registered", "Device "+pe.Id+" ("+pe.Hostname+", "+pe.Os+")")
 	} else {
 		if pe.UserId == 0 {
 			pe.UserId = service.AllService.UserService.FindLatestUserIdFromLoginLogByUuid(pe.Uuid, pe.Id)

@@ -17,6 +17,8 @@ type AuditConn struct {
 	Type      int    `json:"type" gorm:"default:0;not null;"`
 	Uuid      string `json:"uuid" gorm:"default:'';not null;"`
 	CloseTime int64  `json:"close_time" gorm:"default:0;not null;"`
+	// Live is filled when listing: the device recently reported it as open.
+	Live bool `json:"live" gorm:"-"`
 	TimeModel
 }
 

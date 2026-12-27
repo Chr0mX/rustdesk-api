@@ -76,4 +76,7 @@ type PeerInfoInHeartbeat struct {
 	Id   string `json:"id"`
 	Uuid string `json:"uuid"`
 	Ver  int    `json:"ver"`
+	// Open connection ids, and the policy version the device has applied.
+	Conns      []int64 `json:"conns"`
+	ModifiedAt int64   `json:"modified_at"`
 }

@@ -201,3 +201,32 @@ func TestRefusedFormattingIsResentPlain(t *testing.T) {
 		t.Error(err, bodies)
 	}
 }
+
+func TestEachNewSessionAlerts(t *testing.T) {
+	got := alertFixture(t)
+	conn := func(row uint, session string) *model.AuditConn {
+		return &model.AuditConn{IdModel: model.IdModel{Id: row}, PeerId: "555", FromPeer: "999", Ip: "203.0.113.9", SessionId: session}
+	}
+	AllService.AlertService.ConnectionStarted(conn(1, "111"), "u1", 3, 0)
+	next(t, got)
+	AllService.AlertService.ConnectionStarted(conn(2, "111"), "u1", 3, 0) // the app reconnecting
+	quiet(t, got)
+	AllService.AlertService.ConnectionStarted(conn(3, "222"), "u1", 3, 0) // connecting afresh
+	next(t, got)
+	AllService.AlertService.ConnectionStarted(conn(4, "0"), "u1", 3, 0)
+	next(t, got)
+	AllService.AlertService.ConnectionStarted(conn(5, "0"), "u1", 3, 0)
+	next(t, got)
+}
+
+func TestReusedConnectionNumberMeansTheNewestEntry(t *testing.T) {
+	insightFixture(t)
+	DB.Create(&model.AuditConn{PeerId: "555", ConnId: 1001, Ip: "old"})
+	DB.Create(&model.AuditConn{PeerId: "555", ConnId: 1001, Ip: "new"})
+	if got := (&AuditService{}).InfoByPeerIdAndConnId("555", 1001); got.Ip != "new" {
+		t.Error(got.Ip)
+	}
+	if got := (&AuditService{}).InfoByPeerIdAndConnId("555", 2); got.Id != 0 {
+		t.Error("found", got)
+	}
+}

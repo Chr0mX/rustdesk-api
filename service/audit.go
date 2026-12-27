@@ -39,7 +39,9 @@ func (as *AuditService) UpdateAuditConn(u *model.AuditConn) error {
 // InfoByPeerIdAndConnId
 func (as *AuditService) InfoByPeerIdAndConnId(peerId string, connId int64) (res *model.AuditConn) {
 	res = &model.AuditConn{}
-	DB.Where("peer_id = ? and conn_id = ?", peerId, connId).First(res)
+	// A device's connection numbers start somewhere new each time it restarts,
+	// so old ones come round again: the newest entry is the one meant.
+	DB.Where("peer_id = ? and conn_id = ?", peerId, connId).Order("id desc").Limit(1).Find(res)
 	return
 }
 

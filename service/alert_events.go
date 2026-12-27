@@ -92,7 +92,13 @@ func (s *AlertService) ConnectionStarted(conn *model.AuditConn, uuid string, pri
 	if !ok {
 		return
 	}
-	key := strings.Join([]string{conn.PeerId, conn.FromPeer, strconv.Itoa(conn.Type), conn.Ip}, "|")
+	// Every session someone opens is worth its own alert. The app keeps its
+	// session number when it reconnects by itself, so only that is held back.
+	session := conn.SessionId
+	if session == "" || session == "0" {
+		session = "row " + strconv.FormatUint(uint64(conn.Id), 10)
+	}
+	key := strings.Join([]string{conn.PeerId, conn.FromPeer, strconv.Itoa(conn.Type), conn.Ip, session}, "|")
 	s.Emit(EventConnection, key, func(a *Alert) {
 		a.Title = "Someone connected to " + deviceName(target, conn.PeerId)
 		a.Page = "/auditConn"

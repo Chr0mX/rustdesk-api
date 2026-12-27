@@ -313,7 +313,7 @@ func (co *Insight) CreateToken(c *gin.Context) {
 		expires = time.Unix(row.ExpiresAt, 0).Format("2 Jan 2006")
 	}
 	service.AllService.AlertService.SecurityChange("token|"+row.Name, "An API token was created", "/settings/tokens",
-		u.Username, c.ClientIP(), service.AlertField{Name: "Token", Value: row.Name}, service.AlertField{Name: "Expires", Value: expires})
+		u.Username, c.ClientIP(), map[string]string{"token": row.Name, "expires": expires})
 	response.Success(c, gin.H{"token": plain})
 }
 
@@ -330,4 +330,90 @@ func (co *Insight) DeleteToken(c *gin.Context) {
 		return
 	}
 	response.Success(c, nil)
+}
+
+func (co *Insight) Layouts(c *gin.Context) {
+	defaults := map[string]service.Layout{}
+	for _, kind := range service.AlertEvents {
+		defaults[kind] = service.DefaultLayout(kind)
+	}
+	response.Success(c, gin.H{
+		"events": service.AlertEvents, "details": service.AlertDetails,
+		"layouts": service.AllService.AlertService.Layouts(), "defaults": defaults,
+	})
+}
+
+// layoutForm reads {event, layout} and checks both.
+func layoutForm(c *gin.Context) (string, service.Layout, error) {
+	f := struct {
+		Event  string         `json:"event"`
+		Layout service.Layout `json:"layout"`
+	}{}
+	if err := c.ShouldBindJSON(&f); err != nil {
+		return "", f.Layout, err
+	}
+	if _, known := service.AlertDetails[f.Event]; !known {
+		return "", f.Layout, errors.New("unknown alert type")
+	}
+	return f.Event, f.Layout, f.Layout.Validate()
+}
+
+func (co *Insight) SaveLayout(c *gin.Context) {
+	kind, l, err := layoutForm(c)
+	if err == nil {
+		err = service.AllService.AlertService.SaveLayout(kind, &l)
+	}
+	if err != nil {
+		fail(c, err.Error())
+		return
+	}
+	response.Success(c, nil)
+}
+
+func (co *Insight) ResetLayout(c *gin.Context) {
+	f := struct {
+		Event string `json:"event"`
+	}{}
+	if err := c.ShouldBindJSON(&f); err != nil {
+		fail(c, err.Error())
+		return
+	}
+	if _, known := service.AlertDetails[f.Event]; !known {
+		fail(c, "unknown alert type")
+		return
+	}
+	if err := service.AllService.AlertService.SaveLayout(f.Event, nil); err != nil {
+		fail(c, err.Error())
+		return
+	}
+	response.Success(c, nil)
+}
+
+// PreviewLayout words a made-up event with the layout on screen.
+func (co *Insight) PreviewLayout(c *gin.Context) {
+	kind, l, err := layoutForm(c)
+	if err != nil {
+		fail(c, err.Error())
+		return
+	}
+	response.Success(c, service.Sample(kind, l))
+}
+
+// TestLayout sends that same sample to the saved destinations.
+func (co *Insight) TestLayout(c *gin.Context) {
+	kind, l, err := layoutForm(c)
+	if err != nil {
+		fail(c, err.Error())
+		return
+	}
+	st := service.AllService.AlertService.Settings()
+	enabled := st.Email.Enabled
+	for _, w := range st.Webhooks {
+		enabled = enabled || w.Enabled
+	}
+	if !enabled {
+		fail(c, "add and save a destination on the Alerts page first")
+		return
+	}
+	response.Success(c, gin.H{"failed": service.AllService.AlertService.TestAlert(st, service.Sample(kind, l))})
 }

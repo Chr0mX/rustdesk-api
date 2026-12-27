@@ -258,7 +258,7 @@ func (ct *User) ChangeCurPwd(c *gin.Context) {
 		return
 	}
 	service.AllService.AlertService.SecurityChange("password|"+u.Username,
-		"Password changed", "/my/security", u.Username, c.ClientIP())
+		"Password changed", "/my/security", u.Username, c.ClientIP(), nil)
 	response.Success(c, nil)
 }
 

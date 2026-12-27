@@ -23,14 +23,12 @@ import (
 // How each destination lays an alert out, and how it is sent.
 
 var levelStyle = map[string]struct {
-	mark     string // shown before the title where there is no colour
-	colour   int
 	priority string // ntfy
 	tag      string // ntfy, turned into an icon
 }{
-	LevelInfo:     {"ℹ️", 0x2563EB, "default", "information_source"},
-	LevelWarning:  {"⚠️", 0xD97706, "high", "warning"},
-	LevelCritical: {"🚨", 0xDC2626, "urgent", "rotating_light"},
+	LevelInfo:     {"default", "information_source"},
+	LevelWarning:  {"high", "warning"},
+	LevelCritical: {"urgent", "rotating_light"},
 }
 
 // defang stops outside text from turning into a link or a mention.
@@ -42,53 +40,148 @@ func when(a Alert) string {
 	return a.At.Format("2 Jan 2006 15:04 MST")
 }
 
-// lines is the plain form: one detail per line.
+// write joins spans, opening and closing bold around each run of bold ones.
+func write(spans []Span, open, close string, one func(Span) string) string {
+	var b strings.Builder
+	bold := false
+	for _, s := range spans {
+		if s.Bold != bold {
+			bold = s.Bold
+			if bold {
+				b.WriteString(open)
+			} else {
+				b.WriteString(close)
+			}
+		}
+		b.WriteString(one(s))
+	}
+	if bold {
+		b.WriteString(close)
+	}
+	return b.String()
+}
+
+// plain is text with no markup and no sets of links.
+func plain(spans []Span) string {
+	out := write(spans, "", "", func(s Span) string {
+		switch {
+		case s.Link:
+			return ""
+		case s.Data:
+			return defang(s.Text)
+		}
+		return s.Text
+	})
+	return strings.TrimSpace(out)
+}
+
+// raw is the text as it is, for programs.
+func raw(spans []Span) string {
+	out := write(spans, "", "", func(s Span) string {
+		if s.Link {
+			return ""
+		}
+		return s.Text
+	})
+	return strings.TrimSpace(out)
+}
+
+// lines is the plain form of the details, one per line.
 func lines(a Alert) string {
 	var b strings.Builder
-	for _, f := range a.Fields {
-		b.WriteString(f.Name + ": " + f.Value + "\n")
+	if summary := plain(a.Summary); summary != "" {
+		b.WriteString(summary + "\n")
 	}
-	b.WriteString("When: " + when(a))
+	for _, f := range a.Fields {
+		if value := plain(f.Value); value != "" {
+			b.WriteString(plain(f.Name) + ": " + value + "\n")
+		}
+	}
+	if footer := plain(a.Footer); footer != "" {
+		b.WriteString(footer + " · ")
+	}
+	b.WriteString(when(a))
 	return b.String()
 }
 
 func plainText(a Alert) string {
-	s := a.Title + "\n" + lines(a)
+	s := plain(a.Title) + "\n" + lines(a)
 	if a.Link != "" {
 		s += "\n" + a.Link
 	}
 	return s
 }
 
+// linked says whether a field already carries the console link.
+func linked(a Alert) bool {
+	for _, f := range a.Fields {
+		for _, s := range f.Value {
+			if s.URL != "" && s.URL == a.Link {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// inCode text is shown as typed, so it only has to be kept from ending early.
+func inCode(s string) string { return strings.ReplaceAll(s, "`", "'") }
+
 var discordEscaper = strings.NewReplacer(`\`, `\\`, "*", `\*`, "_", `\_`, "~", `\~`, "`", "\\`", "|", `\|`,
 	">", `\>`, "<", `\<`, "[", `\[`, "]", `\]`, "#", `\#`)
 
 func discordText(s string) string { return discordEscaper.Replace(defang(s)) }
 
+func discordSpan(s Span) string {
+	switch {
+	case s.URL != "":
+		return "[" + s.Text + "](" + s.URL + ")"
+	case s.Code:
+		return "`" + inCode(s.Text) + "`"
+	case s.Data:
+		return discordText(s.Text)
+	}
+	return s.Text
+}
+
+func discordMarkup(spans []Span) string { return write(spans, "**", "**", discordSpan) }
+
 // No mentions anywhere: device names end up in the text.
 var noMentions = map[string]any{"parse": []string{}}
 
-// discordCard is an embed, within its limits of 25 fields, 256 characters for a
-// title or name and 1024 for a value.
+// discordCard is an embed, kept within Discord's limits: 256 characters for a
+// title or name, 4096 for the description, 1024 for a value, 2048 for the
+// footer, 25 fields and 6000 characters in all.
 func discordCard(a Alert) any {
+	title := truncate(discordMarkup(a.Title), 256)
+	summary := truncate(discordMarkup(a.Summary), 4096)
+	footer := truncate(raw(a.Footer), 2048)
+	room := 6000 - len([]rune(title)) - len([]rune(summary)) - len([]rune(footer))
+
 	fields := []map[string]any{}
-	for i, f := range a.Fields {
-		if i == 25 {
+	for _, f := range a.Fields {
+		name, value := truncate(discordMarkup(f.Name), 256), truncate(discordMarkup(f.Value), 1024)
+		room -= len([]rune(name)) + len([]rune(value))
+		if len(fields) == 25 || room < 0 {
 			break
 		}
-		fields = append(fields, map[string]any{
-			"name": truncate(f.Name, 256), "value": truncate(discordText(f.Value), 1024),
-			"inline": len([]rune(f.Value)) <= 30,
-		})
+		fields = append(fields, map[string]any{"name": name, "value": value, "inline": f.Inline})
 	}
-	embed := map[string]any{
-		"title": truncate(discordText(a.Title), 256), "color": levelStyle[a.Level].colour,
-		"fields": fields, "timestamp": a.At.UTC().Format(time.RFC3339),
+	embed := map[string]any{"title": title, "color": a.Colour, "fields": fields, "timestamp": a.At.UTC().Format(time.RFC3339)}
+	if summary != "" {
+		embed["description"] = summary
+	}
+	if footer != "" {
+		embed["footer"] = map[string]any{"text": footer}
 	}
 	if a.Link != "" {
 		embed["url"] = a.Link
 	}
-	return map[string]any{"embeds": []any{embed}, "allowed_mentions": noMentions}
+	body := map[string]any{"embeds": []any{embed}, "allowed_mentions": noMentions}
+	if a.Sender != "" {
+		body["username"] = a.Sender
+	}
+	return body
 }
 
 func discordPlain(a Alert) any {
@@ -97,41 +190,87 @@ func discordPlain(a Alert) any {
 
 var angleEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
-// slackBlocks uses a header, then sections of at most 10 fields.
+func slackSpan(s Span) string {
+	switch {
+	case s.URL != "":
+		return "<" + s.URL + "|" + angleEscaper.Replace(s.Text) + ">"
+	case s.Code:
+		return "`" + angleEscaper.Replace(inCode(s.Text)) + "`"
+	case s.Data:
+		return angleEscaper.Replace(defang(s.Text))
+	}
+	return angleEscaper.Replace(s.Text)
+}
+
+func slackMarkup(spans []Span) string { return write(spans, "*", "*", slackSpan) }
+
+// slackBlocks is a header, the summary, then sections of at most 10 fields.
 func slackBlocks(a Alert) any {
-	title := levelStyle[a.Level].mark + " " + a.Title
+	title := plain(a.Title)
+	section := func(text string) map[string]any {
+		return map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": truncate(text, 3000)}}
+	}
 	blocks := []any{map[string]any{"type": "header",
 		"text": map[string]any{"type": "plain_text", "text": truncate(title, 150)}}}
+	if summary := slackMarkup(a.Summary); summary != "" {
+		blocks = append(blocks, section(summary))
+	}
 	var fields []any
 	for i, f := range a.Fields {
 		fields = append(fields, map[string]any{"type": "mrkdwn",
-			"text": truncate("*"+f.Name+"*\n"+angleEscaper.Replace(defang(f.Value)), 2000)})
+			"text": truncate("*"+slackMarkup(f.Name)+"*\n"+slackMarkup(f.Value), 2000)})
 		if len(fields) == 10 || i == len(a.Fields)-1 {
 			blocks = append(blocks, map[string]any{"type": "section", "fields": fields})
 			fields = nil
 		}
 	}
 	foot := when(a)
-	if a.Link != "" {
+	if footer := slackMarkup(a.Footer); footer != "" {
+		foot = footer + "  ·  " + foot
+	}
+	if a.Link != "" && !linked(a) {
 		foot = "<" + a.Link + "|Open in console>  ·  " + foot
 	}
-	blocks = append(blocks, map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": foot}})
+	blocks = append(blocks, section(foot))
 	// "text" is what a notification shows.
-	return map[string]any{"text": angleEscaper.Replace(defang(title)), "blocks": blocks}
+	return map[string]any{"text": angleEscaper.Replace(title), "blocks": blocks}
 }
 
 func slackPlain(a Alert) any {
-	return map[string]any{"text": angleEscaper.Replace(defang(plainText(a)))}
+	return map[string]any{"text": angleEscaper.Replace(plainText(a))}
 }
+
+// htmlSpan serves Telegram and email, which both take <b>, <code> and <a>.
+func htmlSpan(s Span) string {
+	switch {
+	case s.URL != "":
+		return `<a href="` + html.EscapeString(s.URL) + `">` + angleEscaper.Replace(s.Text) + "</a>"
+	case s.Code:
+		return "<code>" + angleEscaper.Replace(inCode(s.Text)) + "</code>"
+	case s.Data:
+		return angleEscaper.Replace(defang(s.Text))
+	}
+	return angleEscaper.Replace(s.Text)
+}
+
+func htmlMarkup(spans []Span) string { return write(spans, "<b>", "</b>", htmlSpan) }
 
 func telegramHTML(a Alert, chat string) any {
 	var b strings.Builder
-	b.WriteString("<b>" + levelStyle[a.Level].mark + " " + angleEscaper.Replace(defang(a.Title)) + "</b>\n\n")
-	for _, f := range a.Fields {
-		b.WriteString("<b>" + f.Name + ":</b> " + angleEscaper.Replace(defang(f.Value)) + "\n")
+	b.WriteString("<b>" + angleEscaper.Replace(plain(a.Title)) + "</b>\n")
+	if summary := htmlMarkup(a.Summary); summary != "" {
+		b.WriteString(summary + "\n")
 	}
-	b.WriteString("\n" + when(a))
-	if a.Link != "" {
+	b.WriteString("\n")
+	for _, f := range a.Fields {
+		b.WriteString("<b>" + angleEscaper.Replace(plain(f.Name)) + ":</b> " + htmlMarkup(f.Value) + "\n")
+	}
+	b.WriteString("\n")
+	if footer := htmlMarkup(a.Footer); footer != "" {
+		b.WriteString(footer + " · ")
+	}
+	b.WriteString(when(a))
+	if a.Link != "" && !linked(a) {
 		b.WriteString("\n<a href=\"" + html.EscapeString(a.Link) + "\">Open in console</a>")
 	}
 	return map[string]any{"chat_id": chat, "text": b.String(), "parse_mode": "HTML",
@@ -139,22 +278,35 @@ func telegramHTML(a Alert, chat string) any {
 }
 
 func telegramPlain(a Alert, chat string) any {
-	return map[string]any{"chat_id": chat, "text": truncate(defang(plainText(a)), 4096)}
+	return map[string]any{"chat_id": chat, "text": truncate(plainText(a), 4096)}
 }
 
 func genericBody(a Alert) any {
-	body := map[string]any{"event": a.Kind, "title": a.Title, "message": lines(a), "time": a.At.UTC().Format(time.RFC3339),
-		"level": a.Level, "fields": a.Fields}
+	fields := []map[string]string{}
+	for _, f := range a.Fields {
+		if value := raw(f.Value); value != "" {
+			fields = append(fields, map[string]string{"name": raw(f.Name), "value": value})
+		}
+	}
+	body := map[string]any{"event": a.Kind, "title": raw(a.Title), "summary": raw(a.Summary), "message": lines(a),
+		"time": a.At.UTC().Format(time.RFC3339), "level": a.Level, "colour": a.Colour, "fields": fields, "footer": raw(a.Footer)}
 	if a.Link != "" {
 		body["link"] = a.Link
 	}
 	return body
 }
 
-// Test sends a sample to every enabled destination and returns what failed.
+// Test sends a sample connection alert, worded as it is laid out now.
 func (s *AlertService) Test(st AlertSettings) []string {
+	return s.TestAlert(st, Sample(EventConnection, s.Layouts()[EventConnection]))
+}
+
+// TestAlert sends a made-up alert to every enabled destination, marked so it
+// cannot be taken for a real one, and returns what failed.
+func (s *AlertService) TestAlert(st AlertSettings, a Alert) []string {
+	a.Title = append([]Span{{Text: "Test: "}}, a.Title...)
 	var failed []string
-	for _, err := range s.deliver(st, sampleAlert()) {
+	for _, err := range s.deliver(st, a) {
 		failed = append(failed, err.Error())
 	}
 	return failed
@@ -192,14 +344,14 @@ func (s *AlertService) post(w Webhook, a Alert) error {
 		return sendRich(base+"/bot"+w.BotToken+"/sendMessage", telegramHTML(a, w.ChatId), telegramPlain(a, w.ChatId))
 	case "ntfy":
 		headers := map[string]string{
-			"Title":    mime.BEncoding.Encode("utf-8", a.Title),
+			"Title":    mime.BEncoding.Encode("utf-8", plain(a.Title)),
 			"Priority": levelStyle[a.Level].priority,
 			"Tags":     levelStyle[a.Level].tag,
 		}
 		if a.Link != "" {
 			headers["Click"] = a.Link
 		}
-		return send(w.SecretURL, []byte(defang(lines(a))), headers)
+		return send(w.SecretURL, []byte(lines(a)), headers)
 	case "generic":
 		return sendJSON(w.SecretURL, genericBody(a))
 	}
@@ -207,7 +359,7 @@ func (s *AlertService) post(w Webhook, a Alert) error {
 }
 
 // sendRich falls back to plain text, so that a formatting mistake never loses
-// an alert.
+// an alert. The plain form drops the sender name too, in case it was refused.
 func sendRich(url string, rich, plain any) error {
 	err := sendJSON(url, rich)
 	var refused statusError
@@ -267,18 +419,25 @@ func emailHTML(a Alert) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `<!doctype html><html><body style="margin:0;padding:24px 12px;background:#f3f4f6;font-family:Arial,Helvetica,sans-serif;color:#111827">
 <table role="presentation" cellpadding="0" cellspacing="0" style="width:100%%;max-width:560px;margin:0 auto;background:#ffffff;border-top:6px solid #%06x;border-radius:8px">
-<tr><td style="padding:20px 24px 12px;font-size:18px;font-weight:bold">%s</td></tr>
-<tr><td style="padding:0 24px"><table role="presentation" cellpadding="0" cellspacing="0" style="width:100%%;font-size:14px">
-`, levelStyle[a.Level].colour, html.EscapeString(defang(a.Title)))
-	for _, f := range append(append([]AlertField{}, a.Fields...), AlertField{Name: "When", Value: when(a)}) {
-		fmt.Fprintf(&b, `<tr><td style="padding:7px 16px 7px 0;color:#6b7280;white-space:nowrap;vertical-align:top;border-top:1px solid #e5e7eb">%s</td><td style="padding:7px 0;border-top:1px solid #e5e7eb;word-break:break-word">%s</td></tr>
-`, html.EscapeString(f.Name), html.EscapeString(defang(f.Value)))
+<tr><td style="padding:20px 24px 8px;font-size:18px;font-weight:bold">%s</td></tr>
+`, a.Colour, angleEscaper.Replace(plain(a.Title)))
+	if summary := htmlMarkup(a.Summary); summary != "" {
+		fmt.Fprintf(&b, "<tr><td style=\"padding:0 24px 12px;font-size:14px\">%s</td></tr>\n", summary)
 	}
-	b.WriteString("</table></td></tr>\n<tr><td style=\"padding:16px 24px 20px\">")
-	if a.Link != "" {
-		fmt.Fprintf(&b, `<a href="%s" style="display:inline-block;padding:10px 16px;background:#2563eb;color:#ffffff;border-radius:6px;font-size:14px;text-decoration:none">Open in console</a>`, html.EscapeString(a.Link))
+	b.WriteString("<tr><td style=\"padding:0 24px\"><table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"width:100%;font-size:14px\">\n")
+	row := func(name, value string) {
+		fmt.Fprintf(&b, `<tr><td style="padding:7px 16px 7px 0;color:#6b7280;white-space:nowrap;vertical-align:top;border-top:1px solid #e5e7eb">%s</td><td style="padding:7px 0;border-top:1px solid #e5e7eb;word-break:break-word;white-space:pre-line">%s</td></tr>
+`, name, value)
 	}
-	b.WriteString("</td></tr>\n</table></body></html>\n")
+	for _, f := range a.Fields {
+		row(angleEscaper.Replace(plain(f.Name)), htmlMarkup(f.Value))
+	}
+	row("When", when(a))
+	b.WriteString("</table></td></tr>\n<tr><td style=\"padding:16px 24px 20px;font-size:12px;color:#6b7280\">")
+	if a.Link != "" && !linked(a) {
+		fmt.Fprintf(&b, `<p><a href="%s">Open in console</a></p>`, html.EscapeString(a.Link))
+	}
+	b.WriteString(htmlMarkup(a.Footer) + "</td></tr>\n</table></body></html>\n")
 	return b.String()
 }
 
@@ -286,7 +445,7 @@ func emailHTML(a Alert) string {
 func mailContent(a Alert) (contentType string, body []byte) {
 	var buf bytes.Buffer
 	parts := multipart.NewWriter(&buf)
-	for _, p := range []struct{ kind, text string }{{"text/plain", defang(lines(a)) + "\n" + a.Link}, {"text/html", emailHTML(a)}} {
+	for _, p := range []struct{ kind, text string }{{"text/plain", lines(a) + "\n" + a.Link}, {"text/html", emailHTML(a)}} {
 		w, err := parts.CreatePart(textproto.MIMEHeader{
 			"Content-Type":              {p.kind + "; charset=UTF-8"},
 			"Content-Transfer-Encoding": {"quoted-printable"},
@@ -353,7 +512,7 @@ func sendMail(es EmailSettings, a Alert) error {
 	}
 	contentType, body := mailContent(a)
 	fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nSubject: =?UTF-8?q?%s?=\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: %s\r\n\r\n",
-		oneLine(es.From), strings.Join(to, ", "), qEncode(a.Title), time.Now().Format(time.RFC1123Z), contentType)
+		oneLine(es.From), strings.Join(to, ", "), qEncode(plain(a.Title)), time.Now().Format(time.RFC1123Z), contentType)
 	w.Write(body)
 	if err := w.Close(); err != nil {
 		return err

@@ -280,6 +280,11 @@ func ConfigBind(rg *gin.RouterGroup) {
 	aR.GET("/alerts", in.Alerts)
 	aR.POST("/alerts", in.SaveAlerts)
 	aR.POST("/alerts/test", in.TestAlerts)
+	aR.GET("/alert_layouts", in.Layouts)
+	aR.POST("/alert_layouts", in.SaveLayout)
+	aR.POST("/alert_layouts/reset", in.ResetLayout)
+	aR.POST("/alert_layouts/preview", in.PreviewLayout)
+	aR.POST("/alert_layouts/test", in.TestLayout)
 	aR.GET("/retention", in.Retention)
 	aR.POST("/retention", in.SaveRetention)
 

@@ -70,7 +70,7 @@ func (ct *Security) TfaEnable(c *gin.Context) {
 		return
 	}
 	service.AllService.AlertService.SecurityChange("2fa-on|"+u.Username,
-		"Two-factor sign-in turned on", "/my/security", u.Username, c.ClientIP())
+		"Two-factor sign-in turned on", "/my/security", u.Username, c.ClientIP(), nil)
 	response.Success(c, gin.H{"recovery_codes": codes})
 }
 
@@ -91,7 +91,7 @@ func (ct *Security) TfaDisable(c *gin.Context) {
 		return
 	}
 	service.AllService.AlertService.SecurityChange("2fa-off|"+u.Username,
-		"Two-factor sign-in turned off", "/my/security", u.Username, c.ClientIP())
+		"Two-factor sign-in turned off", "/my/security", u.Username, c.ClientIP(), nil)
 	response.Success(c, nil)
 }
 

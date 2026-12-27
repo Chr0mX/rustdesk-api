@@ -12,19 +12,35 @@ import (
 	"github.com/lejianwen/rustdesk-api/v2/utils"
 )
 
-// What goes into each kind of alert. Names and ids that an app supplied about
-// itself are shown as supplied.
+// What is known about each kind of event. Names and ids that an app supplied
+// about itself are passed on as supplied.
 
-// where marks an address as inside the network or out on the internet.
-func where(ip string) string {
-	p := net.ParseIP(ip)
-	switch {
-	case p == nil:
-		return ip
-	case p.IsPrivate() || p.IsLoopback() || p.IsLinkLocalUnicast():
-		return ip + " (LAN)"
+func isLocal(p net.IP) bool {
+	return p.IsPrivate() || p.IsLoopback() || p.IsLinkLocalUnicast()
+}
+
+func addressDetails(d *Draft, ip string) {
+	d.Set("ip", ip)
+	if p := net.ParseIP(ip); p != nil && isLocal(p) {
+		d.Set("ip_type", "LAN")
+	} else if p != nil {
+		d.Set("ip_type", "internet")
 	}
-	return ip + " (internet)"
+}
+
+// lookupLinks are services that say more about a public address. Nothing is
+// sent to them unless someone opens a link.
+func lookupLinks(ip string) [][2]string {
+	p := net.ParseIP(ip)
+	if p == nil || isLocal(p) {
+		return nil
+	}
+	a := p.String()
+	return [][2]string{
+		{"IPInfo", "https://ipinfo.io/" + a + "/json"},
+		{"AbuseIPDB", "https://www.abuseipdb.com/check/" + a},
+		{"IP2Location", "https://api.ip2location.io/?ip=" + a},
+	}
 }
 
 func consoleLink(page string) string {
@@ -56,15 +72,35 @@ func describeDevice(p *model.Peer, id string) string {
 	return s
 }
 
-// named joins an app's self-chosen name with its id.
-func named(name, id string) string {
-	switch {
-	case name == "":
-		return id
-	case id == "":
-		return name
+func deviceDetails(d *Draft, p *model.Peer, id string) {
+	d.Set("device", deviceName(p, id))
+	d.Set("device_id", id)
+	d.Set("os", p.Os)
+	d.Set("pc_user", p.Username)
+}
+
+func pcDetails(d *Draft, p *model.Peer) {
+	d.Set("app_version", p.Version)
+	d.Set("cpu", p.Cpu)
+	d.Set("memory", p.Memory)
+	owner := ""
+	if p.UserId != 0 {
+		owner = AllService.UserService.InfoById(p.UserId).Username
 	}
-	return name + " (" + id + ")"
+	d.Set("owner", owner)
+	var all []string
+	if p.Version != "" {
+		all = append(all, "RustDesk "+p.Version)
+	}
+	for _, s := range []string{p.Cpu, p.Memory} {
+		if s != "" {
+			all = append(all, s)
+		}
+	}
+	if owner != "" {
+		all = append(all, "owner "+owner)
+	}
+	d.Set("pc", strings.Join(all, " · "))
 }
 
 // registered finds the device a report claims to come from, and says whether the
@@ -85,6 +121,66 @@ var (
 	secondAuth  = map[int]string{1: "two-factor code", 2: "trusted device"}
 )
 
+func day(t time.Time) string { return t.Format("2 Jan 2006") }
+
+// historyDetails says what the connection log and sign-in log remember about
+// whoever connected. conn is the entry for this connection.
+func historyDetails(d *Draft, conn *model.AuditConn) (firstHere bool) {
+	id := conn.FromPeer
+	if id == "" {
+		return false
+	}
+	count := func(where string, args ...any) (n int64) {
+		DB.Model(&model.AuditConn{}).Where("from_peer = ? and id <> ?", id, conn.Id).Where(where, args...).Count(&n)
+		return
+	}
+	here := count("peer_id = ?", conn.PeerId)
+	d.Set("earlier", strconv.FormatInt(here, 10))
+
+	entry := func(order string) *model.AuditConn {
+		row := &model.AuditConn{}
+		DB.Where("from_peer = ? and id <> ?", id, conn.Id).Order(order).Limit(1).Find(row)
+		return row
+	}
+	first := entry("id asc")
+	if first.Id == 0 {
+		d.Set("history", "First time in the connection log")
+		d.Set("address_history", "new address")
+	} else {
+		last := entry("id desc")
+		d.Set("first_seen", day(time.Time(first.CreatedAt)))
+		d.Set("last_seen", day(time.Time(last.CreatedAt)))
+		address := "known address"
+		if count("ip = ?", conn.Ip) == 0 {
+			address = "new address"
+		}
+		d.Set("address_history", address)
+		times := fmt.Sprintf("%d earlier to this PC", here)
+		if here == 0 {
+			times = "First time on this PC"
+		}
+		d.Set("history", fmt.Sprintf("%s · first seen %s · last %s · %s", times,
+			day(time.Time(first.CreatedAt)), day(time.Time(last.CreatedAt)), address))
+	}
+
+	login := &model.LoginLog{}
+	DB.Where("device_id = ?", id).Order("id desc").Limit(1).Find(login)
+	if login.UserId != 0 {
+		d.Set("console_account", AllService.UserService.InfoById(login.UserId).Username)
+	}
+	return here == 0
+}
+
+func sessionDetails(d *Draft, fromName, fromId string) {
+	d.Set("from_name", fromName)
+	d.Set("from_id", fromId)
+	from := fromName
+	if from == "" {
+		from = fromId
+	}
+	d.Set("from", from)
+}
+
 // ConnectionStarted reports a session a registered device accepted. conn is the
 // log entry, and uuid is what the report carried.
 func (s *AlertService) ConnectionStarted(conn *model.AuditConn, uuid string, primary, second int) {
@@ -93,42 +189,30 @@ func (s *AlertService) ConnectionStarted(conn *model.AuditConn, uuid string, pri
 		return
 	}
 	key := strings.Join([]string{conn.PeerId, conn.FromPeer, strconv.Itoa(conn.Type), conn.Ip}, "|")
-	s.Emit(EventConnection, key, func(a *Alert) {
-		a.Title = "Someone connected to " + deviceName(target, conn.PeerId)
-		a.Page = "/auditConn"
-		a.Add("Device", describeDevice(target, conn.PeerId))
-		a.Add("Signed in there as", target.Username)
-
-		from := named(conn.FromName, conn.FromPeer)
-		viewer := &model.Peer{}
-		if conn.FromPeer != "" {
-			viewer = AllService.PeerService.FindById(conn.FromPeer)
-		}
-		if viewer.RowId != 0 {
-			from += ", ID of your device " + deviceName(viewer, conn.FromPeer)
-		} else {
-			from += ", not one of your devices"
-		}
-		a.Add("From", from)
-		a.Add("Address", where(conn.Ip))
+	s.Emit(EventConnection, key, func(d *Draft) {
+		d.Page = "/auditConn"
+		deviceDetails(d, target, conn.PeerId)
+		pcDetails(d, target)
+		sessionDetails(d, conn.FromName, conn.FromPeer)
+		addressDetails(d, conn.Ip)
 		if conn.Type >= 0 && conn.Type < len(sessionTypes) {
-			a.Add("Session", sessionTypes[conn.Type])
+			d.Set("session", sessionTypes[conn.Type])
 		}
 		how := primaryAuth[primary]
 		if how != "" && secondAuth[second] != "" {
 			how += " + " + secondAuth[second]
 		}
-		a.Add("Let in by", how)
+		d.Set("auth", how)
 
-		var before int64
-		DB.Model(&model.AuditConn{}).Where("peer_id = ? and from_peer = ? and id <> ?", conn.PeerId, conn.FromPeer, conn.Id).Count(&before)
-		if before == 0 {
-			a.Add("Seen before", "No, first time in the connection log")
-			if viewer.RowId == 0 {
-				a.Level = LevelWarning
-			}
-		} else {
-			a.Add("Seen before", fmt.Sprintf("Yes, %d earlier in the log", before))
+		viewer := &model.Peer{}
+		if conn.FromPeer != "" {
+			viewer = AllService.PeerService.FindById(conn.FromPeer)
+		}
+		if viewer.RowId != 0 {
+			d.Set("own_device", deviceName(viewer, conn.FromPeer))
+		}
+		if historyDetails(d, conn) && viewer.RowId == 0 {
+			d.New, d.Level = true, LevelWarning
 		}
 	})
 }
@@ -164,23 +248,19 @@ func (s *AlertService) Blocked(typ, peerId, uuid, info, sender string) {
 		return
 	}
 	key := strings.Join([]string{peerId, typ, other.Ip, other.Id}, "|")
-	s.Emit(EventDeviceAlarm, key, func(a *Alert) {
+	s.Emit(EventDeviceAlarm, key, func(d *Draft) {
 		kind, known := alarmKinds[typ]
 		if !known {
 			kind.what, kind.level = typ, LevelWarning
 		}
-		a.Level = kind.level
-		a.Title = "Connection blocked on " + deviceName(device, peerId)
-		if typ == "session_scope" {
-			a.Title = "Action blocked on " + deviceName(device, peerId)
-		}
-		a.Page = "/auditAlarm"
-		a.Add("Device", describeDevice(device, peerId))
-		a.Add("What happened", kind.what)
-		a.Add("From", named(other.Name, other.Id))
-		a.Add("Address", where(other.Ip))
-		a.Add("Session", strings.ReplaceAll(other.ConnType, "_", " "))
-		a.Add("Detail", other.Message)
+		d.Level, d.Page = kind.level, "/auditAlarm"
+		d.Set("what", kind.what)
+		deviceDetails(d, device, peerId)
+		pcDetails(d, device)
+		sessionDetails(d, other.Name, other.Id)
+		addressDetails(d, other.Ip)
+		d.Set("session", strings.ReplaceAll(other.ConnType, "_", " "))
+		d.Set("detail", other.Message)
 	})
 }
 
@@ -199,121 +279,125 @@ func (s *AlertService) LoginFailed(limiter *utils.LoginLimiter, f FailedLogin) {
 	banned, _ := limiter.CheckSecurityStatus(f.Ip)
 	failures, banAfter, banFor := limiter.Status(f.Ip)
 
-	typ, event, level, title := "login_failed", EventLoginFailed, LevelWarning, "Failed sign-in"
+	typ, event, level := "login_failed", EventLoginFailed, LevelWarning
 	if banned {
-		typ, event, level, title = "login_banned", EventLoginBanned, LevelCritical, "Address banned after failed sign-ins"
+		typ, event, level = "login_banned", EventLoginBanned, LevelCritical
 	}
 	s.Record(&model.Alarm{Source: model.AlarmFromServer, Typ: typ, Ip: f.Ip, Info: clean(f.Username)}, f.Ip, true)
 
 	// Passwords get typed into the name box, and alerts leave this server, so a
 	// name is repeated only when it is a real account.
-	account := "Unknown (no local account by that name)"
+	account := "an unknown name"
 	if f.Username != "" && AllService.UserService.InfoByUsername(f.Username).Id != 0 {
 		account = f.Username
 	}
-	s.Emit(event, f.Ip+"|"+account, func(a *Alert) {
-		a.Level, a.Title, a.Page = level, title, "/auditAlarm"
-		a.Add("Account", account)
-		a.Add("Address", where(f.Ip))
-		a.Add("Where", f.Door)
-		a.Add("Reason", f.Reason)
-		a.Add("Device", f.Device)
+	s.Emit(event, f.Ip+"|"+account, func(d *Draft) {
+		d.Level, d.Page = level, "/auditAlarm"
+		d.Set("account", account)
+		addressDetails(d, f.Ip)
+		d.Set("where", f.Door)
+		d.Set("reason", f.Reason)
+		d.Set("client_device", f.Device)
 		switch {
 		case banned:
-			a.Add("Banned for", minutes(banFor))
+			d.Set("ban_time", fmt.Sprintf("%d minutes", int(banFor.Minutes())))
 		case failures > 0 && banAfter > 0:
-			a.Add("Failures", fmt.Sprintf("%d of %d before a ban", failures, banAfter))
+			d.Set("failures", fmt.Sprintf("%d of %d before a ban", failures, banAfter))
 		case failures > 0:
-			a.Add("Recent failures", strconv.Itoa(failures))
+			d.Set("failures", strconv.Itoa(failures))
 		}
 	})
-}
-
-func minutes(d time.Duration) string {
-	return fmt.Sprintf("%d minutes", int(d.Minutes()))
 }
 
 var clientNames = map[string]string{model.LoginLogClientWebAdmin: "Console", model.LoginLogClientWeb: "Web client"}
 
 // SignedIn reports a new session. llog is already stored.
 func (s *AlertService) SignedIn(u *model.User, llog *model.LoginLog) {
-	s.Emit(EventSignIn, u.Username+"|"+llog.Ip+"|"+llog.Client, func(a *Alert) {
-		a.Title, a.Page = "New sign-in by "+u.Username, "/loginLog"
-		a.Add("Account", u.Username)
-		a.Add("Address", where(llog.Ip))
+	s.Emit(EventSignIn, u.Username+"|"+llog.Ip+"|"+llog.Client, func(d *Draft) {
+		d.Page = "/loginLog"
+		d.Set("account", u.Username)
+		addressDetails(d, llog.Ip)
 		through := clientNames[llog.Client]
 		if through == "" {
 			through = "RustDesk app"
 		}
-		a.Add("Through", through)
-		a.Add("Platform", llog.Platform)
+		d.Set("through", through)
+		d.Set("platform", llog.Platform)
 		if llog.Uuid != "" {
 			device := AllService.PeerService.FindByUuid(llog.Uuid)
 			id := device.Id
 			if id == "" {
 				id = llog.DeviceId
 			}
-			a.Add("Device", describeDevice(device, id))
+			d.Set("client_device", describeDevice(device, id))
 		}
 		if llog.Type == model.LoginLogTypeOauth {
-			a.Add("Method", "Single sign-on")
+			d.Set("method", "Single sign-on")
 		} else {
-			a.Add("Method", "Password")
+			d.Set("method", "Password")
 			if AllService.TfaService.Enabled(u) {
-				a.Add("Two-factor", "On")
+				d.Set("two_factor", "On")
 			} else {
-				a.Add("Two-factor", "Off")
+				d.Set("two_factor", "Off")
 			}
 		}
 		var before int64
 		DB.Model(&model.LoginLog{}).Where("user_id = ? and ip = ? and id <> ?", u.Id, llog.Ip, llog.Id).Count(&before)
 		if before == 0 {
-			a.Level = LevelWarning
-			a.Add("New address", "Yes, first sign-in from it")
+			d.New, d.Level = true, LevelWarning
+			d.Set("address_history", "new, first sign-in from it")
 		} else {
-			a.Add("New address", "No")
+			d.Set("address_history", "known")
 		}
 	})
 }
 
 // NewDevice reports the first system information a device sends.
 func (s *AlertService) NewDevice(p *model.Peer, ip string) {
-	s.Emit(EventNewDevice, p.Id, func(a *Alert) {
-		a.Title, a.Page = "New device: "+deviceName(p, p.Id), "/user/peer"
-		a.Add("Device", describeDevice(p, p.Id))
-		a.Add("Signed in there as", p.Username)
-		a.Add("Processor", p.Cpu)
-		a.Add("Memory", p.Memory)
-		a.Add("App version", p.Version)
-		a.Add("Address", where(ip))
-		if p.UserId != 0 {
-			a.Add("Owner", AllService.UserService.InfoById(p.UserId).Username)
+	s.Emit(EventNewDevice, p.Id, func(d *Draft) {
+		d.Page = "/user/peer"
+		deviceDetails(d, p, p.Id)
+		pcDetails(d, p)
+		addressDetails(d, ip)
+	})
+}
+
+// SecurityChange reports a change to how an account can be signed in to. extra
+// may name the token and when it expires.
+func (s *AlertService) SecurityChange(key, change, page, username, ip string, extra map[string]string) {
+	s.Emit(EventSecurity, key, func(d *Draft) {
+		d.Level, d.Page = LevelWarning, page
+		d.Set("change", change)
+		d.Set("account", username)
+		addressDetails(d, ip)
+		for name, value := range extra {
+			d.Set(name, value)
 		}
 	})
 }
 
-// SecurityChange reports a change to how an account can be signed in to.
-func (s *AlertService) SecurityChange(key, title, page, username, ip string, extra ...AlertField) {
-	s.Emit(EventSecurity, key, func(a *Alert) {
-		a.Level, a.Title, a.Page = LevelWarning, title, page
-		a.Add("Account", username)
-		a.Add("Address", where(ip))
-		for _, f := range extra {
-			a.Add(f.Name, f.Value)
-		}
-	})
+// samples are made-up details, so a layout can be seen before anything happens.
+var samples = map[string]string{
+	"account": "admin", "address_history": "known address", "app_version": "1.4.3", "auth": "Permanent password",
+	"ban_time": "30 minutes", "change": "Two-factor sign-in turned off", "client_device": "study-pc (555000111), Windows 11",
+	"console_account": "admin", "cpu": "Example CPU, 8/8 cores", "detail": "Tried to use the clipboard",
+	"device": "study-pc", "device_id": "555000111", "earlier": "12", "expires": "1 Mar 2027", "failures": "2 of 10 before a ban",
+	"first_seen": "3 Jan 2026", "from": "Alex", "from_id": "111222333", "from_name": "Alex",
+	"history": "12 earlier to this PC · first seen 3 Jan 2026 · last 9 Jan 2026 · known address",
+	"ip":      "203.0.113.9", "ip_type": "internet", "last_seen": "9 Jan 2026", "memory": "16GB", "method": "Password",
+	"os": "windows / Windows 11", "own_device": "my-laptop", "owner": "admin", "pc": "RustDesk 1.4.3 · Example CPU · 16GB · owner admin",
+	"pc_user": "alex", "platform": "windows", "reason": "Wrong username or password", "session": "Remote desktop",
+	"through": "Console", "token": "monitoring", "two_factor": "On", "what": "6 wrong passwords in a minute", "where": "Console",
 }
 
-// sampleAlert lets "Send test" show the real layout.
-func sampleAlert() Alert {
-	a := Alert{Kind: "test", Level: LevelInfo, Title: "Test: someone connected to study-pc", At: time.Now()}
-	a.Link = consoleLink("/auditConn")
-	a.Add("Note", "This is a sample. Nothing happened.")
-	a.Add("Device", "study-pc (555000111), Windows 11")
-	a.Add("From", "Alex (111222333), not one of your devices")
-	a.Add("Address", where("203.0.113.9"))
-	a.Add("Session", "Remote desktop")
-	a.Add("Let in by", "Permanent password")
-	a.Add("Seen before", "No, first time in the connection log")
-	return a
+var samplePages = map[string]string{EventConnection: "/auditConn", EventDeviceAlarm: "/auditAlarm", EventLoginFailed: "/auditAlarm",
+	EventLoginBanned: "/auditAlarm", EventSignIn: "/loginLog", EventNewDevice: "/user/peer", EventSecurity: "/my/security"}
+
+// Sample words a made-up event with a layout.
+func Sample(kind string, l Layout) Alert {
+	d := &Draft{Details: map[string]string{}, Level: LevelInfo, Page: samplePages[kind]}
+	for _, name := range AlertDetails[kind] {
+		d.Set(name, samples[name])
+	}
+	return Render(kind, l, d, time.Now())
 }

@@ -40,7 +40,7 @@ func TestTelegramMessage(t *testing.T) {
 	}))
 	defer srv.Close()
 	s := &AlertService{TelegramBase: srv.URL}
-	if err := s.post(Webhook{Type: "telegram", BotToken: "123:abc", ChatId: "42"}, Alert{Level: LevelInfo, Title: "T"}); err != nil {
+	if err := s.post(Webhook{Type: "telegram", BotToken: "123:abc", ChatId: "42"}, Alert{Level: LevelInfo, Title: []Span{{Text: "T"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if path != "/bot123:abc/sendMessage" || body["chat_id"] != "42" || !strings.Contains(body["text"].(string), "T</b>") {

@@ -58,36 +58,12 @@ const MaxRepeatMinutes = 24 * 60
 
 const AlertSettingName = "alerts"
 
-// How serious an alert is. It sets the colour and urgency.
+// How serious an alert is, which sets how urgently some destinations show it.
 const (
 	LevelInfo     = "info"
 	LevelWarning  = "warning"
 	LevelCritical = "critical"
 )
-
-type AlertField struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-}
-
-// Alert is one message, before it is laid out for a destination.
-type Alert struct {
-	Kind   string
-	Level  string
-	Title  string
-	Fields []AlertField
-	Page   string // console page it points to, such as "/auditConn"
-	Link   string
-	At     time.Time
-}
-
-// Add appends a detail, leaving out empty ones. Much of this text comes from
-// devices and visitors, so each value is kept to one short line.
-func (a *Alert) Add(name, value string) {
-	if value = clean(value); value != "" {
-		a.Fields = append(a.Fields, AlertField{Name: name, Value: value})
-	}
-}
 
 type AlertService struct {
 	mu     sync.Mutex
@@ -127,7 +103,7 @@ func (s *AlertService) Settings() AlertSettings {
 // Emit sends an alert in the background if the event is subscribed. build is
 // only called then. Repeats of the same key are held back for a while (for
 // connections, as long as the settings say), and so is a flood.
-func (s *AlertService) Emit(kind, key string, build func(*Alert)) {
+func (s *AlertService) Emit(kind, key string, build func(*Draft)) {
 	st := s.Settings()
 	subscribed := false
 	for _, e := range st.Events {
@@ -141,10 +117,10 @@ func (s *AlertService) Emit(kind, key string, build func(*Alert)) {
 		repeatAfter = time.Duration(st.ConnectionRepeat) * time.Minute
 	}
 	now := time.Now()
-	a := Alert{Kind: kind, Level: LevelInfo, At: now}
-	build(&a)
-	a.Title = clean(a.Title)
-	a.Link = consoleLink(a.Page)
+	d := &Draft{Details: map[string]string{}, Level: LevelInfo}
+	build(d)
+	a := Render(kind, s.Layouts()[kind], d, now)
+	title := plain(a.Title)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -165,7 +141,7 @@ func (s *AlertService) Emit(kind, key string, build func(*Alert)) {
 	}
 	s.sent[kind] = since(s.sent[kind], now)
 	if len(s.sent[kind]) >= alertsPerWindow {
-		Logger.Warn("Alert dropped, too many of its kind in the last ten minutes: ", a.Title)
+		Logger.Warn("Alert dropped, too many of its kind in the last ten minutes: ", title)
 		return
 	}
 	select {
@@ -173,7 +149,7 @@ func (s *AlertService) Emit(kind, key string, build func(*Alert)) {
 		s.seen[kind+"|"+key] = now
 		s.sent[kind] = append(s.sent[kind], now)
 	default:
-		Logger.Warn("Alert dropped, the queue is full: ", a.Title)
+		Logger.Warn("Alert dropped, the queue is full: ", title)
 	}
 }
 

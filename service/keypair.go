@@ -14,7 +14,8 @@ type KeypairService struct {
 }
 
 type Keypair struct {
-	PriKey string `json:"pri_key"`
+	// PriKey never leaves the server.
+	PriKey string `json:"-"`
 	PubKey string `json:"pub_key"`
 }
 

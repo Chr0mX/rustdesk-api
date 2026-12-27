@@ -6,7 +6,7 @@ import (
 )
 
 func TestClientIPResolve(t *testing.T) {
-	const proxy, visitor, edge = "192.168.69.101", "203.0.113.7", "104.16.0.1"
+	const proxy, visitor, edge = "192.0.2.10", "203.0.113.7", "104.16.0.1"
 	both := http.Header{}
 	both.Set("X-Forwarded-For", visitor+", "+edge)
 	both.Set("CF-Connecting-IP", visitor)
@@ -24,7 +24,7 @@ func TestClientIPResolve(t *testing.T) {
 		{"cloudflare header gives the visitor", proxy, "CF-Connecting-IP", proxy, both, visitor},
 		{"leftmost entry is not believed", proxy, "", proxy, spoofed, visitor},
 		{"no headers falls back to the proxy", proxy, "", proxy, http.Header{}, proxy},
-		{"cidr", "192.168.69.0/24", "", proxy, spoofed, visitor},
+		{"cidr", "192.0.2.0/24", "", proxy, spoofed, visitor},
 	}
 	for _, c := range cases {
 		r := &ClientIPResolver{}

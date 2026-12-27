@@ -220,6 +220,26 @@ func InitGlobal() {
 	})
 	global.LoginLimiter.RegisterProvider(utils.B64StringCaptchaProvider{})
 	DatabaseAutoUpdate()
+	scrubStoredSecrets()
+}
+
+// scrubStoredSecrets cleans up after versions that logged secrets. It runs on
+// every start so that a restored old database is cleaned too.
+func scrubStoredSecrets() {
+	n, err := service.AllService.AdminActionLogService.ScrubSecrets()
+	if err != nil {
+		global.Logger.Warn("Could not remove secrets from the admin action log: ", err)
+	}
+	if n == 0 {
+		return
+	}
+	global.Logger.Info("Removed secrets from admin action log entries: ", n)
+	// SQLite keeps overwritten text in the file until it is rebuilt.
+	if global.Config.Gorm.Type == config.TypeSqlite {
+		if err := global.DB.Exec("VACUUM").Error; err != nil {
+			global.Logger.Warn("Could not compact the database: ", err)
+		}
+	}
 }
 
 func DatabaseAutoUpdate() {
@@ -355,7 +375,8 @@ func Migrate(version uint) {
 
 		// 生成随机密码
 		pwd := utils.RandomString(8)
-		global.Logger.Info("Admin Password Is: ", pwd)
+		// Standard output only: the log file is kept and read long after.
+		fmt.Println("Admin Password Is:", pwd)
 		var err error
 		admin.Password, err = utils.EncryptPassword(pwd)
 		if err != nil {

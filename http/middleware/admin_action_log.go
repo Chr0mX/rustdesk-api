@@ -4,17 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"regexp"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/lejianwen/rustdesk-api/v2/model"
 	"github.com/lejianwen/rustdesk-api/v2/service"
 )
-
-// sensitiveFieldPattern matches JSON keys whose values should be redacted
-// before being stored in the admin action log detail column.
-var sensitiveFieldPattern = regexp.MustCompile(`(?i)"(password|pwd|secret|token|api-token)"\s*:\s*"[^"]*"`)
 
 const adminActionLogDetailMaxLen = 4000
 
@@ -66,7 +61,7 @@ func AdminActionLog() gin.HandlerFunc {
 
 		module, action := adminActionLogModuleAndAction(c.FullPath())
 
-		detail := sensitiveFieldPattern.ReplaceAllString(string(reqBody), `"$1":"***"`)
+		detail := service.RedactAdminActionDetail(module, c.Request.Method, string(reqBody))
 		if len(detail) > adminActionLogDetailMaxLen {
 			detail = detail[:adminActionLogDetailMaxLen]
 		}

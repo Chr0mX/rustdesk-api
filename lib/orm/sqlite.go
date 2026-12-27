@@ -5,6 +5,7 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"os"
 	"time"
 )
 
@@ -30,6 +31,8 @@ func NewSqlite(sqliteConf *SqliteConfig, logwriter logger.Writer) *gorm.DB {
 	if err != nil {
 		fmt.Println(err)
 	}
+	// It holds password hashes and saved device passwords.
+	_ = os.Chmod("./data/rustdeskapi.db", 0600)
 	sqlDB, err2 := db.DB()
 	if err2 != nil {
 		fmt.Println(err2)

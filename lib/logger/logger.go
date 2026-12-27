@@ -31,10 +31,11 @@ func New(c *Config) *log.Logger {
 	f := c.Path
 	var write io.Writer
 	if f != "" {
-		fwriter, err := os.OpenFile(f, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0644)
+		fwriter, err := os.OpenFile(f, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
 		if err != nil {
 			panic("open log file fail!")
 		}
+		_ = fwriter.Chmod(0600) // tighten a file made by an earlier version
 		write = io.MultiWriter(fwriter, os.Stdout)
 	} else {
 		write = os.Stdout

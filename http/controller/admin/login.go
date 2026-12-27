@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/gin-gonic/gin"
@@ -87,18 +88,67 @@ func (ct *Login) Login(c *gin.Context) {
 		return
 	}
 
+	if service.AllService.TfaService.Enabled(u) {
+		challenge, err := service.AllService.TfaService.Challenge(u.Id)
+		if err != nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
+			return
+		}
+		response.Success(c, gin.H{"tfa_required": true, "tfa_challenge": challenge})
+		return
+	}
+
+	finishLogin(c, u, f.Platform)
+}
+
+// finishLogin issues a session once every factor has been checked.
+func finishLogin(c *gin.Context, u *model.User, platform string) {
+	clientIp := c.ClientIP()
 	ut := service.AllService.UserService.Login(u, &model.LoginLog{
 		UserId:   u.Id,
 		Client:   model.LoginLogClientWebAdmin,
 		Uuid:     "", //must be empty
 		Ip:       clientIp,
 		Type:     model.LoginLogTypeAccount,
-		Platform: f.Platform,
+		Platform: platform,
 	})
 
 	// 登录成功，清除登录限制
-	loginLimiter.RemoveAttempts(clientIp)
+	global.LoginLimiter.RemoveAttempts(clientIp)
 	responseLoginSuccess(c, u, ut.Token)
+}
+
+// LoginTfa is the second step of signing in with two-factor on.
+// @Tags ADMIN
+// @Summary 两步验证登录
+// @Accept  json
+// @Produce  json
+// @Param body body admin.LoginTfa true "验证码"
+// @Success 200 {object} response.Response{data=adResp.LoginPayload}
+// @Router /admin/login/tfa [post]
+func (ct *Login) LoginTfa(c *gin.Context) {
+	clientIp := c.ClientIP()
+	f := &admin.LoginTfa{}
+	if err := c.ShouldBindJSON(f); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	u, err := service.AllService.TfaService.Complete(f.Challenge, f.Code)
+	if err != nil {
+		global.LoginLimiter.RecordFailedAttempt(clientIp)
+		global.Logger.Warn(fmt.Sprintf("Login Fail: %s %s %s", err.Error(), c.RemoteIP(), clientIp))
+		code := 101
+		if errors.Is(err, service.ErrTfaExpired) {
+			code = 111 // start again from the password
+		}
+		response.Fail(c, code, response.TranslateMsg(c, err.Error()))
+		return
+	}
+	if !service.AllService.UserService.CheckUserEnable(u) {
+		response.Fail(c, 101, response.TranslateMsg(c, "UserDisabled"))
+		return
+	}
+	finishLogin(c, u, f.Platform)
 }
 func (ct *Login) Captcha(c *gin.Context) {
 	loginLimiter := global.LoginLimiter

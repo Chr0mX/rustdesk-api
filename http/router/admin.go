@@ -69,6 +69,7 @@ func RustdeskCmdBind(adg *gin.RouterGroup) {
 func LoginBind(rg *gin.RouterGroup) {
 	cont := &admin.Login{}
 	rg.POST("/login", cont.Login)
+	rg.POST("/login/tfa", cont.LoginTfa)
 	rg.GET("/captcha", cont.Captcha)
 	rg.POST("/logout", cont.Logout)
 	rg.GET("/login-options", cont.LoginOptions)
@@ -288,6 +289,16 @@ func FileBind(rg *gin.RouterGroup) {
 }*/
 
 func MyBind(rg *gin.RouterGroup) {
+	{
+		cont := &my.Security{}
+		rg.GET("/my/tfa", cont.TfaStatus)
+		rg.POST("/my/tfa/setup", cont.TfaSetup)
+		rg.POST("/my/tfa/enable", cont.TfaEnable)
+		rg.POST("/my/tfa/disable", cont.TfaDisable)
+		rg.GET("/my/session/list", cont.Sessions)
+		rg.POST("/my/session/revoke", cont.RevokeSession)
+	}
+
 	{
 		cont := &my.ShareRecord{}
 		rg.GET("/my/share_record/list", cont.List)

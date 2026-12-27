@@ -167,3 +167,23 @@ other = "已被禁用。"
 description = "Register success, wait admin confirm."
 one = "註冊成功，等待管理員確認。"
 other = "註冊成功，等待管理員確認。"
+
+[TfaCodeError]
+description = "驗證碼錯誤或已使用。"
+one = "驗證碼錯誤或已使用。"
+other = "驗證碼錯誤或已使用。"
+
+[TfaExpired]
+description = "此登入步驟已過期，請重新開始。"
+one = "此登入步驟已過期，請重新開始。"
+other = "此登入步驟已過期，請重新開始。"
+
+[TfaLocked]
+description = "錯誤次數過多，請 15 分鐘後再試。"
+one = "錯誤次數過多，請 15 分鐘後再試。"
+other = "錯誤次數過多，請 15 分鐘後再試。"
+
+[PasswordWrong]
+description = "密碼錯誤。"
+one = "密碼錯誤。"
+other = "密碼錯誤。"

@@ -36,6 +36,11 @@ type LoginForm struct {
 	Uuid       string            `json:"uuid"  label:"uuid"`
 	Username   string            `json:"username" validate:"required,gte=2,lte=32" label:"Username"`
 	Password   string            `json:"password,omitempty" validate:"gte=4,lte=32" label:"Password"`
+	// Second step of a two-factor sign-in, as the RustDesk client sends it:
+	// the challenge it was given and the code, with no password.
+	Secret           string `json:"secret" label:"Secret"`
+	TfaCode          string `json:"tfaCode" label:"TfaCode"`
+	VerificationCode string `json:"verificationCode" label:"VerificationCode"`
 }
 
 type UserListQuery struct {

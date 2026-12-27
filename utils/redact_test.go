@@ -11,6 +11,7 @@ func TestRedactSecrets(t *testing.T) {
 		"escaped quote":       `{"password":"S3cret\"S3cret-tail"}`,
 		"numeric password":    `{"password":98765432}`,
 		"oauth secret":        `{"client_id":"abc","client_secret":"S3cret-c"}`,
+		"recovery code":       `{"password":"S3cret-h","code":"S3cret-i"}`,
 		"nested device hash":  `{"list":[{"id":"1","hash":"S3cret-d"}]}`,
 		"cut off":             `{"username":"admin","new_password":"S3cret-e`,
 		"cut off after slash": `{"password":"S3cret-f\`,

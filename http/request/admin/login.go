@@ -21,3 +21,10 @@ type LoginTokenQuery struct {
 type LoginLogIds struct {
 	Ids []uint `json:"ids" validate:"required"`
 }
+
+// LoginTfa completes a two-factor sign-in.
+type LoginTfa struct {
+	Challenge string `json:"challenge"`
+	Code      string `json:"code"`
+	Platform  string `json:"platform"`
+}

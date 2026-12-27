@@ -38,6 +38,12 @@ func (ct *UserToken) List(c *gin.Context) {
 		}
 		tx.Order("id desc")
 	})
+	// A full token is a working login; the list only needs to tell them apart.
+	for i := range res.UserTokens {
+		if t := res.UserTokens[i].Token; len(t) > 4 {
+			res.UserTokens[i].Token = t[:4] + "****"
+		}
+	}
 	response.Success(c, res)
 }
 

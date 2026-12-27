@@ -18,8 +18,10 @@ var secretName = regexp.MustCompile(`(?i)pass|pwd|secret|token|hash|pri_?key|pri
 var secretPair = regexp.MustCompile(`(?i)("([^"\\]*(?:pass|pwd|secret|token|hash|pri_?key|private_?key)[^"\\]*)"\s*:\s*)"((?:\\.|[^"\\])*)("|\\?$)`)
 
 func isSecretName(name string) bool {
-	// password_type only says "once" or "fixed".
-	return secretName.MatchString(name) && !strings.EqualFold(name, "password_type")
+	// "code" is a one-time or recovery code. password_type only says "once" or
+	// "fixed".
+	return strings.EqualFold(name, "code") ||
+		secretName.MatchString(name) && !strings.EqualFold(name, "password_type")
 }
 
 // RedactSecrets replaces the values of secret fields in a request body. The

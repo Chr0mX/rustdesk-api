@@ -158,3 +158,23 @@ other = "Banned."
 description = "Register success, wait admin confirm."
 one = "Register success, wait admin confirm."
 other = "Register success, wait admin confirm."
+
+[TfaCodeError]
+description = "Wrong or already used code."
+one = "Wrong or already used code."
+other = "Wrong or already used code."
+
+[TfaExpired]
+description = "That sign-in step expired. Start again."
+one = "That sign-in step expired. Start again."
+other = "That sign-in step expired. Start again."
+
+[TfaLocked]
+description = "Too many wrong codes. Try again in 15 minutes."
+one = "Too many wrong codes. Try again in 15 minutes."
+other = "Too many wrong codes. Try again in 15 minutes."
+
+[PasswordWrong]
+description = "Wrong password."
+one = "Wrong password."
+other = "Wrong password."

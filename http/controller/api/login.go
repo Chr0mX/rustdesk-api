@@ -46,6 +46,26 @@ func (l *Login) Login(c *gin.Context) {
 		return
 	}
 
+	if f.Secret != "" {
+		code := f.TfaCode
+		if code == "" {
+			code = f.VerificationCode
+		}
+		u, err := service.AllService.TfaService.Complete(f.Secret, code)
+		if err != nil {
+			loginLimiter.RecordFailedAttempt(clientIp)
+			global.Logger.Warn(fmt.Sprintf("Login Fail: %s %s %s", err.Error(), c.RemoteIP(), clientIp))
+			response.Error(c, response.TranslateMsg(c, err.Error()))
+			return
+		}
+		if !service.AllService.UserService.CheckUserEnable(u) {
+			response.Error(c, response.TranslateMsg(c, "UserDisabled"))
+			return
+		}
+		l.finishLogin(c, u, f)
+		return
+	}
+
 	errList := global.Validator.ValidStruct(c, f)
 	if len(errList) > 0 {
 		loginLimiter.RecordFailedAttempt(clientIp)
@@ -68,6 +88,27 @@ func (l *Login) Login(c *gin.Context) {
 		return
 	}
 
+	if service.AllService.TfaService.Enabled(u) {
+		challenge, err := service.AllService.TfaService.Challenge(u.Id)
+		if err != nil {
+			response.Error(c, response.TranslateMsg(c, "OperationFailed"))
+			return
+		}
+		// The shape the RustDesk client shows its code prompt for.
+		c.JSON(http.StatusOK, gin.H{
+			"type":     "email_check",
+			"tfa_type": "tfa_check",
+			"secret":   challenge,
+			"user":     (&apiResp.UserPayload{}).FromUser(u),
+		})
+		return
+	}
+
+	l.finishLogin(c, u, f)
+}
+
+// finishLogin issues a session once every factor has been checked.
+func (l *Login) finishLogin(c *gin.Context, u *model.User, f *api.LoginForm) {
 	//根据refer判断是webclient还是app
 	ref := c.GetHeader("referer")
 	if ref != "" {

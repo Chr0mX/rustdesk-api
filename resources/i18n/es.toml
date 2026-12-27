@@ -167,3 +167,23 @@ other = "Prohibido."
 description = "Register success, wait admin confirm."
 one = "Registro exitoso, espere la confirmación del administrador."
 other = "Registro exitoso, espere la confirmación del administrador."
+
+[TfaCodeError]
+description = "Código incorrecto o ya usado."
+one = "Código incorrecto o ya usado."
+other = "Código incorrecto o ya usado."
+
+[TfaExpired]
+description = "Ese paso de inicio de sesión caducó. Empiece de nuevo."
+one = "Ese paso de inicio de sesión caducó. Empiece de nuevo."
+other = "Ese paso de inicio de sesión caducó. Empiece de nuevo."
+
+[TfaLocked]
+description = "Demasiados códigos incorrectos. Inténtelo en 15 minutos."
+one = "Demasiados códigos incorrectos. Inténtelo en 15 minutos."
+other = "Demasiados códigos incorrectos. Inténtelo en 15 minutos."
+
+[PasswordWrong]
+description = "Contraseña incorrecta."
+one = "Contraseña incorrecta."
+other = "Contraseña incorrecta."

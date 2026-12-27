@@ -167,3 +167,23 @@ other = "Banni."
 description = "Register success wait admin confirm."
 one = "Inscription réussie, veuillez attendre la confirmation de l'administrateur."
 other = "Inscription réussie, veuillez attendre la confirmation de l'administrateur."
+
+[TfaCodeError]
+description = "Code incorrect ou déjà utilisé."
+one = "Code incorrect ou déjà utilisé."
+other = "Code incorrect ou déjà utilisé."
+
+[TfaExpired]
+description = "Cette étape de connexion a expiré. Recommencez."
+one = "Cette étape de connexion a expiré. Recommencez."
+other = "Cette étape de connexion a expiré. Recommencez."
+
+[TfaLocked]
+description = "Trop de codes incorrects. Réessayez dans 15 minutes."
+one = "Trop de codes incorrects. Réessayez dans 15 minutes."
+other = "Trop de codes incorrects. Réessayez dans 15 minutes."
+
+[PasswordWrong]
+description = "Mot de passe incorrect."
+one = "Mot de passe incorrect."
+other = "Mot de passe incorrect."

@@ -161,3 +161,23 @@ other = "금지됨."
 description = "Register success wait admin confirm."
 one = "가입 성공, 관리자 확인 대기 중."
 other = "가입 성공, 관리자 확인 대기 중."
+
+[TfaCodeError]
+description = "코드가 잘못되었거나 이미 사용되었습니다."
+one = "코드가 잘못되었거나 이미 사용되었습니다."
+other = "코드가 잘못되었거나 이미 사용되었습니다."
+
+[TfaExpired]
+description = "로그인 단계가 만료되었습니다. 다시 시작하세요."
+one = "로그인 단계가 만료되었습니다. 다시 시작하세요."
+other = "로그인 단계가 만료되었습니다. 다시 시작하세요."
+
+[TfaLocked]
+description = "잘못된 코드가 너무 많습니다. 15분 후에 다시 시도하세요."
+one = "잘못된 코드가 너무 많습니다. 15분 후에 다시 시도하세요."
+other = "잘못된 코드가 너무 많습니다. 15분 후에 다시 시도하세요."
+
+[PasswordWrong]
+description = "비밀번호가 틀렸습니다."
+one = "비밀번호가 틀렸습니다."
+other = "비밀번호가 틀렸습니다."

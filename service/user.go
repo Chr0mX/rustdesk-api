@@ -1,6 +1,8 @@
 package service
 
 import (
+	cryptorand "crypto/rand"
+	"encoding/hex"
 	"errors"
 	"math/rand"
 	"strconv"
@@ -90,7 +92,12 @@ func (us *UserService) GenerateToken(u *model.User) string {
 	if len(Jwt.Key) > 0 {
 		return Jwt.GenerateToken(u.Id)
 	}
-	return utils.Md5(u.Username + time.Now().String())
+	// Session tokens must not be guessable from the name and the clock.
+	b := make([]byte, 24)
+	if _, err := cryptorand.Read(b); err != nil {
+		panic("no randomness available for a session token: " + err.Error())
+	}
+	return hex.EncodeToString(b)
 }
 
 // Login 登录
@@ -104,7 +111,7 @@ func (us *UserService) Login(u *model.User, llog *model.LoginLog) *model.UserTok
 		ExpiredAt:  us.UserTokenExpireTimestamp(),
 	}
 	DB.Create(ut)
-	llog.UserTokenId = ut.UserId
+	llog.UserTokenId = ut.Id
 	DB.Create(llog)
 	if llog.Uuid != "" {
 		AllService.PeerService.UuidBindUserId(llog.DeviceId, llog.Uuid, u.Id)

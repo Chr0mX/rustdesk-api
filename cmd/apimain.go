@@ -23,7 +23,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-const DatabaseVersion = 265
+const DatabaseVersion = 266
 
 // @title 管理系统API
 // @version 1.0
@@ -68,6 +68,28 @@ var resetPwdCmd = &cobra.Command{
 		global.Logger.Info("reset password success! ")
 	},
 }
+
+// disableTfaCmd is the way back in when the authenticator and the recovery
+// codes are both lost. It needs access to the server.
+var disableTfaCmd = &cobra.Command{
+	Use:     "disable-2fa [username]",
+	Example: "disable-2fa admin",
+	Short:   "Turn off two-factor sign-in for a user",
+	Args:    cobra.ExactArgs(1),
+	Run: func(cmd *cobra.Command, args []string) {
+		u := service.AllService.UserService.InfoByUsername(args[0])
+		if u.Id == 0 {
+			global.Logger.Warn("user not found! ")
+			return
+		}
+		if err := service.AllService.TfaService.Disable(u.Id); err != nil {
+			global.Logger.Error("disable 2fa fail! ", err)
+			return
+		}
+		global.Logger.Info("two-factor sign-in is off for ", u.Username)
+	},
+}
+
 var resetUserPwdCmd = &cobra.Command{
 	Use:     "reset-pwd [userId] [pwd]",
 	Example: "reset-pwd 2 123456",
@@ -101,7 +123,7 @@ var resetUserPwdCmd = &cobra.Command{
 
 func init() {
 	rootCmd.PersistentFlags().StringVarP(&global.ConfigPath, "config", "c", "./conf/config.yaml", "choose config file")
-	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd)
+	rootCmd.AddCommand(resetPwdCmd, resetUserPwdCmd, disableTfaCmd)
 }
 func main() {
 	if err := rootCmd.Execute(); err != nil {

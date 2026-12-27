@@ -71,7 +71,8 @@ func (ct *Login) Login(c *gin.Context) {
 	if u.Id == 0 {
 		global.Logger.Warn(fmt.Sprintf("Login Fail: %s %s %s", "UsernameOrPasswordError", c.RemoteIP(), clientIp))
 		loginLimiter.RecordFailedAttempt(clientIp)
-		reportFailedLogin(clientIp, f.Username)
+		service.AllService.AlertService.LoginFailed(loginLimiter, service.FailedLogin{
+			Ip: clientIp, Username: f.Username, Door: "Console", Reason: "Wrong username or password"})
 		if _, needCaptcha = loginLimiter.CheckSecurityStatus(clientIp); needCaptcha {
 			response.Fail(c, 110, response.TranslateMsg(c, "UsernameOrPasswordError"))
 		} else {
@@ -134,10 +135,12 @@ func (ct *Login) LoginTfa(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
+	account := service.AllService.TfaService.Account(f.Challenge)
 	u, err := service.AllService.TfaService.Complete(f.Challenge, f.Code)
 	if err != nil {
 		global.LoginLimiter.RecordFailedAttempt(clientIp)
-		reportFailedLogin(clientIp, "two-factor code")
+		service.AllService.AlertService.LoginFailed(global.LoginLimiter, service.FailedLogin{
+			Ip: clientIp, Username: account, Door: "Console", Reason: "Two-factor code refused"})
 		global.Logger.Warn(fmt.Sprintf("Login Fail: %s %s %s", err.Error(), c.RemoteIP(), clientIp))
 		code := 101
 		if errors.Is(err, service.ErrTfaExpired) {
@@ -293,11 +296,4 @@ func responseLoginSuccess(c *gin.Context, u *model.User, token string) {
 	lp.Token = token
 	lp.RouteNames = service.AllService.UserService.RouteNames(u)
 	response.Success(c, lp)
-}
-
-// reportFailedLogin notes a refused sign-in, and whether it just got the
-// address banned.
-func reportFailedLogin(ip, username string) {
-	banned, _ := global.LoginLimiter.CheckSecurityStatus(ip)
-	service.AllService.AlertService.LoginFailed(ip, username, banned)
 }

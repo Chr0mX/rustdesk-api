@@ -1,15 +1,6 @@
 package service
 
 import (
-	"bytes"
-	"crypto/tls"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
-	"net"
-	"net/http"
-	"net/smtp"
 	"strconv"
 	"strings"
 	"sync"
@@ -61,17 +52,43 @@ type AlertSettings struct {
 
 const AlertSettingName = "alerts"
 
-type alert struct {
-	kind, title, message string
-	at                   time.Time
+// How serious an alert is. It sets the colour and urgency.
+const (
+	LevelInfo     = "info"
+	LevelWarning  = "warning"
+	LevelCritical = "critical"
+)
+
+type AlertField struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// Alert is one message, before it is laid out for a destination.
+type Alert struct {
+	Kind   string
+	Level  string
+	Title  string
+	Fields []AlertField
+	Page   string // console page it points to, such as "/auditConn"
+	Link   string
+	At     time.Time
+}
+
+// Add appends a detail, leaving out empty ones. Much of this text comes from
+// devices and visitors, so each value is kept to one short line.
+func (a *Alert) Add(name, value string) {
+	if value = clean(value); value != "" {
+		a.Fields = append(a.Fields, AlertField{Name: name, Value: value})
+	}
 }
 
 type AlertService struct {
 	mu     sync.Mutex
-	queue  chan alert
+	queue  chan Alert
 	seen   map[string]time.Time
-	sent   []time.Time
-	alarms map[string][]time.Time
+	sent   map[string][]time.Time // by kind
+	alarms map[string][]time.Time // by who reported
 
 	// TelegramBase is overridden in tests.
 	TelegramBase string
@@ -79,14 +96,18 @@ type AlertService struct {
 
 const (
 	alertRepeatAfter = 10 * time.Minute
-	alertsPerWindow  = 30
+	alertsPerWindow  = 30 // of each kind, so a flood of one cannot hide another
+	alarmsPerWindow  = 60 // stored for one sender
 )
 
-// clean keeps text that came from a device on one short line.
+// clean keeps outside text on one short line.
 func clean(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > 200 {
-		return string(r[:200]) + "…"
+	return truncate(strings.Join(strings.Fields(s), " "), 200)
+}
+
+func truncate(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
 	}
 	return s
 }
@@ -97,24 +118,28 @@ func (s *AlertService) Settings() AlertSettings {
 	return st
 }
 
-// Emit sends an alert in the background if the event is subscribed. Repeats of
-// the same key are held back, and so is a flood of different ones.
-func (s *AlertService) Emit(kind, key, title, message string) {
-	st := s.Settings()
+// Emit sends an alert in the background if the event is subscribed. build is
+// only called then. Repeats of the same key are held back, and so is a flood.
+func (s *AlertService) Emit(kind, key string, build func(*Alert)) {
 	subscribed := false
-	for _, e := range st.Events {
+	for _, e := range s.Settings().Events {
 		subscribed = subscribed || e == kind
 	}
 	if !subscribed {
 		return
 	}
+	now := time.Now()
+	a := Alert{Kind: kind, Level: LevelInfo, At: now}
+	build(&a)
+	a.Title = clean(a.Title)
+	a.Link = consoleLink(a.Page)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now()
 	if s.queue == nil {
-		s.queue = make(chan alert, 100)
+		s.queue = make(chan Alert, 100)
 		s.seen = map[string]time.Time{}
+		s.sent = map[string][]time.Time{}
 		go s.run(s.queue)
 	}
 	for k, at := range s.seen {
@@ -125,27 +150,32 @@ func (s *AlertService) Emit(kind, key, title, message string) {
 	if _, repeat := s.seen[kind+"|"+key]; repeat {
 		return
 	}
-	recent := s.sent[:0]
-	for _, at := range s.sent {
+	s.sent[kind] = since(s.sent[kind], now)
+	if len(s.sent[kind]) >= alertsPerWindow {
+		Logger.Warn("Alert dropped, too many of its kind in the last ten minutes: ", a.Title)
+		return
+	}
+	select {
+	case s.queue <- a:
+		s.seen[kind+"|"+key] = now
+		s.sent[kind] = append(s.sent[kind], now)
+	default:
+		Logger.Warn("Alert dropped, the queue is full: ", a.Title)
+	}
+}
+
+// since keeps the times that still fall inside the window.
+func since(times []time.Time, now time.Time) []time.Time {
+	recent := times[:0]
+	for _, at := range times {
 		if now.Sub(at) <= alertRepeatAfter {
 			recent = append(recent, at)
 		}
 	}
-	s.sent = recent
-	if len(s.sent) >= alertsPerWindow {
-		Logger.Warn("Alert dropped, too many in the last ten minutes: ", title)
-		return
-	}
-	select {
-	case s.queue <- alert{kind: kind, title: clean(title), message: clean(message), at: now}:
-		s.seen[kind+"|"+key] = now
-		s.sent = append(s.sent, now)
-	default:
-		Logger.Warn("Alert dropped, the queue is full: ", title)
-	}
+	return recent
 }
 
-func (s *AlertService) run(queue chan alert) {
+func (s *AlertService) run(queue chan Alert) {
 	for a := range queue {
 		for _, err := range s.deliver(s.Settings(), a) {
 			Logger.Warn("Alert not delivered: ", err)
@@ -153,184 +183,21 @@ func (s *AlertService) run(queue chan alert) {
 	}
 }
 
-// Test sends a sample to every enabled destination and returns what failed.
-func (s *AlertService) Test(st AlertSettings) []string {
-	var failed []string
-	errs := s.deliver(st, alert{kind: "test", title: "RustDesk test alert", message: "Alerts from your console arrive here.", at: time.Now()})
-	for _, err := range errs {
-		failed = append(failed, err.Error())
-	}
-	return failed
-}
-
-func (s *AlertService) deliver(st AlertSettings, a alert) []error {
-	var errs []error
-	if st.Email.Enabled {
-		if err := sendMail(st.Email, a.title, a.message+"\r\n\r\n"+a.at.Format("2006-01-02 15:04:05 MST")); err != nil {
-			errs = append(errs, fmt.Errorf("email: %w", err))
-		}
-	}
-	for _, w := range st.Webhooks {
-		if !w.Enabled {
-			continue
-		}
-		if err := s.post(w, a); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", w.Type, err))
-		}
-	}
-	return errs
-}
-
-var webhookClient = &http.Client{
-	Timeout: 10 * time.Second,
-	// A redirect would carry the message, and the secret URL's purpose, elsewhere.
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
-
-func (s *AlertService) post(w Webhook, a alert) error {
-	text := a.title + "\n" + a.message
-	url := w.SecretURL
-	var body []byte
-	headers := map[string]string{"Content-Type": "application/json"}
-	switch w.Type {
-	case "discord":
-		// No mentions: device names end up in the text.
-		body, _ = json.Marshal(map[string]any{"content": text, "allowed_mentions": map[string]any{"parse": []string{}}})
-	case "slack":
-		escaped := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(text)
-		body, _ = json.Marshal(map[string]any{"text": escaped})
-	case "telegram":
-		base := s.TelegramBase
-		if base == "" {
-			base = "https://api.telegram.org"
-		}
-		url = base + "/bot" + w.BotToken + "/sendMessage"
-		body, _ = json.Marshal(map[string]any{"chat_id": w.ChatId, "text": text})
-	case "ntfy":
-		body = []byte(a.message)
-		headers = map[string]string{"Title": a.title}
-	case "generic":
-		body, _ = json.Marshal(map[string]any{"event": a.kind, "title": a.title, "message": a.message, "time": a.at.UTC().Format(time.RFC3339)})
-	default:
-		return errors.New("unknown webhook type")
-	}
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return errors.New("the address is not valid")
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	res, err := webhookClient.Do(req)
-	if err != nil {
-		// The error text would repeat the secret URL.
-		return errors.New("could not reach the server")
-	}
-	defer res.Body.Close()
-	io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
-	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return errors.New("answered " + strconv.Itoa(res.StatusCode))
-	}
-	return nil
-}
-
-func oneLine(s string) string {
-	return strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
-}
-
-func sendMail(es EmailSettings, subject, text string) error {
-	addr := net.JoinHostPort(es.Host, strconv.Itoa(es.Port))
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	var conn net.Conn
-	var err error
-	implicitTLS := es.Port == 465
-	if implicitTLS {
-		conn, err = tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{ServerName: es.Host})
-	} else {
-		conn, err = dialer.Dial("tcp", addr)
-	}
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
-	c, err := smtp.NewClient(conn, es.Host)
-	if err != nil {
-		return err
-	}
-	if !implicitTLS {
-		if ok, _ := c.Extension("STARTTLS"); ok {
-			if err := c.StartTLS(&tls.Config{ServerName: es.Host}); err != nil {
-				return err
-			}
-		}
-	}
-	if es.Username != "" {
-		// PlainAuth itself refuses to send a password over an unencrypted link.
-		if err := c.Auth(smtp.PlainAuth("", es.Username, es.Password, es.Host)); err != nil {
-			return err
-		}
-	}
-	if err := c.Mail(oneLine(es.From)); err != nil {
-		return err
-	}
-	var to []string
-	for _, r := range strings.Split(es.To, ",") {
-		if r = strings.TrimSpace(oneLine(r)); r != "" {
-			to = append(to, r)
-			if err := c.Rcpt(r); err != nil {
-				return err
-			}
-		}
-	}
-	w, err := c.Data()
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nSubject: =?UTF-8?q?%s?=\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s\r\n",
-		oneLine(es.From), strings.Join(to, ", "), qEncode(subject), time.Now().Format(time.RFC1123Z), text)
-	if err := w.Close(); err != nil {
-		return err
-	}
-	return c.Quit()
-}
-
-// qEncode encodes a header word so that any character survives.
-func qEncode(s string) string {
-	var b strings.Builder
-	for _, c := range []byte(oneLine(s)) {
-		switch {
-		case c == ' ':
-			b.WriteByte('_')
-		case c > 32 && c < 127 && c != '=' && c != '?' && c != '_':
-			b.WriteByte(c)
-		default:
-			fmt.Fprintf(&b, "=%02X", c)
-		}
-	}
-	return b.String()
-}
-
-// Record stores an alarm and raises the matching alert. A noisy address is
-// only written down a few times per ten minutes.
-func (s *AlertService) Record(a *model.Alarm, event, title, message string) {
+// Record stores an alarm. sender is the address that reported it, and a noisy
+// one is only written down so many times per ten minutes. Unverified reports are
+// counted apart, so they cannot use up a real device's share.
+func (s *AlertService) Record(a *model.Alarm, sender string, verified bool) {
 	s.mu.Lock()
 	if s.alarms == nil || len(s.alarms) > 5000 {
 		s.alarms = map[string][]time.Time{}
 	}
 	now := time.Now()
-	key := a.Source + "|" + a.Ip + "|" + a.PeerId
-	recent := s.alarms[key][:0]
-	for _, at := range s.alarms[key] {
-		if now.Sub(at) <= alertRepeatAfter {
-			recent = append(recent, at)
-		}
-	}
-	keep := len(recent) < 30
+	key := a.Source + "|" + strconv.FormatBool(verified) + "|" + sender
+	s.alarms[key] = since(s.alarms[key], now)
+	keep := len(s.alarms[key]) < alarmsPerWindow
 	if keep {
-		recent = append(recent, now)
+		s.alarms[key] = append(s.alarms[key], now)
 	}
-	s.alarms[key] = recent
 	s.mu.Unlock()
 	if !keep {
 		return
@@ -341,15 +208,4 @@ func (s *AlertService) Record(a *model.Alarm, event, title, message string) {
 	if err := DB.Create(a).Error; err != nil {
 		Logger.Warn("Could not store an alarm: ", err)
 	}
-	s.Emit(event, key+"|"+a.Typ, title, message)
-}
-
-// LoginFailed records a refused sign-in.
-func (s *AlertService) LoginFailed(ip, username string, banned bool) {
-	typ, event, title := "login_failed", EventLoginFailed, "Failed sign-in to the console"
-	if banned {
-		typ, event, title = "login_banned", EventLoginBanned, "An address was banned after failed sign-ins"
-	}
-	s.Record(&model.Alarm{Source: model.AlarmFromServer, Typ: typ, Ip: ip, Info: clean(username)},
-		event, title, fmt.Sprintf("User %q from %s", clean(username), ip))
 }

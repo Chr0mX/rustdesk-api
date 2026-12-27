@@ -32,7 +32,7 @@ func insightFixture(t *testing.T) {
 
 func TestTelegramMessage(t *testing.T) {
 	var path string
-	var body map[string]string
+	var body map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path = r.URL.Path
 		b, _ := io.ReadAll(r.Body)
@@ -40,16 +40,16 @@ func TestTelegramMessage(t *testing.T) {
 	}))
 	defer srv.Close()
 	s := &AlertService{TelegramBase: srv.URL}
-	if err := s.post(Webhook{Type: "telegram", BotToken: "123:abc", ChatId: "42"}, alert{title: "T", message: "M"}); err != nil {
+	if err := s.post(Webhook{Type: "telegram", BotToken: "123:abc", ChatId: "42"}, Alert{Level: LevelInfo, Title: "T"}); err != nil {
 		t.Fatal(err)
 	}
-	if path != "/bot123:abc/sendMessage" || body["chat_id"] != "42" || body["text"] != "T\nM" {
+	if path != "/bot123:abc/sendMessage" || body["chat_id"] != "42" || !strings.Contains(body["text"].(string), "T</b>") {
 		t.Error(path, body)
 	}
 }
 
 func TestDeliveryErrorsKeepTheSecret(t *testing.T) {
-	err := (&AlertService{}).post(Webhook{Type: "discord", SecretURL: "http://127.0.0.1:1/SECRET"}, alert{})
+	err := (&AlertService{}).post(Webhook{Type: "discord", SecretURL: "http://127.0.0.1:1/SECRET"}, Alert{Level: LevelInfo})
 	if err == nil || strings.Contains(err.Error(), "SECRET") {
 		t.Error(err)
 	}

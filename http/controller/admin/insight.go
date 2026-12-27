@@ -300,12 +300,17 @@ func (co *Insight) CreateToken(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
-	plain, _, err := service.AllService.ApiTokenService.Create(strings.TrimSpace(f.Name), u.Id, f.Days)
+	plain, row, err := service.AllService.ApiTokenService.Create(strings.TrimSpace(f.Name), u.Id, f.Days)
 	if err != nil {
 		fail(c, err.Error())
 		return
 	}
-	service.AllService.AlertService.Emit(service.EventSecurity, "token|"+f.Name, "An API token was created", "By "+u.Username+" from "+c.ClientIP())
+	expires := "Never"
+	if row.ExpiresAt > 0 {
+		expires = time.Unix(row.ExpiresAt, 0).Format("2 Jan 2006")
+	}
+	service.AllService.AlertService.SecurityChange("token|"+row.Name, "An API token was created", "/settings/tokens",
+		u.Username, c.ClientIP(), service.AlertField{Name: "Token", Value: row.Name}, service.AlertField{Name: "Expires", Value: expires})
 	response.Success(c, gin.H{"token": plain})
 }
 

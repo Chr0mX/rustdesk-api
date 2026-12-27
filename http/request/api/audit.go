@@ -16,6 +16,9 @@ type AuditConnForm struct {
 	SessionId float64  `json:"session_id"`
 	Type      int      `json:"type"`
 	Uuid      string   `json:"uuid"`
+	// How the app says the connection was let in.
+	PrimaryAuth int `json:"primary_auth"`
+	TwoFactor   int `json:"two_factor"`
 }
 
 func (a *AuditConnForm) ToAuditConn() *model.AuditConn {

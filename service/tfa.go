@@ -111,6 +111,17 @@ func (s *TfaService) failed(userId uint) {
 	f.count++
 }
 
+// Account names whose sign-in a challenge belongs to, or "".
+func (s *TfaService) Account(challenge string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.init()
+	if c := s.challenges[challenge]; c != nil {
+		return AllService.UserService.InfoById(c.userId).Username
+	}
+	return ""
+}
+
 // Complete finishes a sign-in with an authenticator or recovery code.
 func (s *TfaService) Complete(challenge, code string) (*model.User, error) {
 	s.mu.Lock()

@@ -55,8 +55,9 @@ func (a *Audit) AuditConn(c *gin.Context) {
 			}
 			service.AllService.AuditService.UpdateAuditConn(up)
 			if ac.FromPeer != "" {
-				service.AllService.AlertService.Emit(service.EventConnection, ex.PeerId+"|"+ac.FromPeer,
-					"Someone connected to a device", ac.FromName+" ("+ac.FromPeer+") connected to device "+ex.PeerId)
+				now := *ac
+				now.Id, now.PeerId, now.Ip = ex.Id, ex.PeerId, ex.Ip
+				service.AllService.AlertService.ConnectionStarted(&now, af.Uuid, af.PrimaryAuth, af.TwoFactor)
 			}
 		}
 	}
@@ -104,6 +105,7 @@ var alarmTypes = map[int]string{
 func (a *Audit) AuditAlarm(c *gin.Context) {
 	f := &struct {
 		Id   string `json:"id"`
+		Uuid string `json:"uuid"`
 		Typ  int    `json:"typ"`
 		Info string `json:"info"`
 	}{}
@@ -115,8 +117,6 @@ func (a *Audit) AuditAlarm(c *gin.Context) {
 	if !ok {
 		typ = strconv.Itoa(f.Typ)
 	}
-	service.AllService.AlertService.Record(
-		&model.Alarm{Source: model.AlarmFromDevice, Typ: typ, PeerId: f.Id, Ip: c.ClientIP(), Info: f.Info},
-		service.EventDeviceAlarm, "A device reported a blocked connection", "Device "+f.Id+": "+typ+" "+f.Info)
+	service.AllService.AlertService.Blocked(typ, f.Id, f.Uuid, f.Info, c.ClientIP())
 	response.Success(c, "")
 }

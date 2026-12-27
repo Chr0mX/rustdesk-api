@@ -305,3 +305,11 @@ func (ll *LoginLimiter) cleanupExpired() {
 		ll.pruneCaptchas(id)
 	}
 }
+
+// Status reports the failures currently counted against ip, the number that
+// gets an address banned (0 if banning is off) and for how long.
+func (ll *LoginLimiter) Status(ip string) (failures, banAfter int, banFor time.Duration) {
+	ll.mu.Lock()
+	defer ll.mu.Unlock()
+	return len(ll.pruneAttempts(ip, time.Now().Add(-ll.policy.AttemptsWindow))), ll.policy.BanThreshold, ll.policy.BanDuration
+}
